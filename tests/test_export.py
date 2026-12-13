@@ -32,3 +32,18 @@ def test_ass_has_one_event_per_word_with_moving_highlight():
 def test_ass_escapes_braces():
     out = to_ass([Cue([Word("{x}", 0, 1)])], load_style("reel"))
     assert "(x)" in out
+
+
+def test_ass_keeps_the_cue_visible_in_an_internal_pause():
+    cue = Cue([Word("TEST", 0.20, 0.60), Word("CLIP", 0.88, 1.28)])
+    out = to_ass([cue], load_style("reel"))
+    events = [line.split(",", 9) for line in out.splitlines() if line.startswith("Dialogue:")]
+    assert len(events) == 3
+    assert events[1][1:3] == ["0:00:00.60", "0:00:00.88"]
+    assert events[1][-1] == "TEST CLIP"
+
+
+def test_ass_does_not_add_an_event_for_a_gap_shorter_than_ass_precision():
+    cue = Cue([Word("A", 0.1, 0.60), Word("B", 0.601, 0.80)])
+    out = to_ass([cue], load_style("reel"))
+    assert out.count("Dialogue:") == 2

@@ -82,7 +82,18 @@ def to_ass(cues: list[Cue], style: Style, width: int = 1080, height: int = 1920)
     events = []
     for ci, cue in enumerate(r.cues):
         lines = [[wi for wi, _ in row] for row in r.layouts[ci]]
+        # Match the overlay: keep the cue visible during gaps in edited timings.
+        plain = "\\N".join(
+            " ".join(_ass_escape(cue.words[j].text) for j in line) for line in lines
+        )
+        covered_until = cue.start
         for wi, w in enumerate(cue.words):
+            if w.start > covered_until and _ass_time(covered_until) != _ass_time(w.start):
+                events.append(
+                    f"Dialogue: 0,{_ass_time(covered_until)},{_ass_time(w.start)},"
+                    f"Default,,0,0,0,,{plain}"
+                )
+            covered_until = max(covered_until, w.end)
             if w.end <= w.start:
                 continue
             text = "\\N".join(
