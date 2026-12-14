@@ -99,10 +99,11 @@ def _unstyle(text: str, original: str, options: dict) -> str:
     return text
 
 
-def _split_pieces(typed: list[str], original: str) -> list[str] | None:
+def _split_pieces(typed: list[str], original: str, options: dict) -> list[str] | None:
     """The slices of ``original`` behind a word split by hand, or None if the
     typed pieces do not add up to it: ``TWO`` + ``THREE`` from ``Twothree,``
-    gives ``Two`` + ``three,``."""
+    gives ``Two`` + ``three,``. Only what the style hid comes back: a piece
+    typed in a case of its own stays as typed."""
     bare = clean_text(original, uppercase=False, strip_punctuation=True)
     if len(typed) < 2 or "".join(typed).casefold() != bare.casefold():
         return None
@@ -111,10 +112,12 @@ def _split_pieces(typed: list[str], original: str) -> list[str] | None:
     head, _, tail = original.strip().partition(bare)
     out, at = [], 0
     for piece in typed:
-        out.append(bare[at:at + len(piece)])
+        hidden = options.get("uppercase") and piece.isupper()
+        out.append(bare[at:at + len(piece)] if hidden else piece)
         at += len(piece)
-    out[0] = head + out[0]
-    out[-1] += tail
+    if options.get("strip_punctuation"):
+        out[0] = head + out[0]
+        out[-1] += tail
     return out
 
 
@@ -126,7 +129,7 @@ def restore_words(cues: list[Cue], source: Source, reach: float = 2.0) -> list[W
     word gets its original text and end back, an edited one keeps the edit, a
     deleted one stays deleted and an added one is taken as it is.
 
-    If the words still pair up one to one, that is the match. Otherwise each
+    If the words still read the same, they pair up in order. Otherwise each
     word is looked up by start time and text, then by text alone within
     ``reach`` seconds (retimed), then by start time alone (retyped).
     """
@@ -144,9 +147,7 @@ def restore_words(cues: list[Cue], source: Source, reach: float = 2.0) -> list[W
 
     words = [w for c in cues for w in c.words]
     match: dict[int, int] = {}  # index in words -> index in written
-    if len(words) == len(written) and all(
-        w.text == o.text or same(w.start, o.start) for w, o in zip(words, written, strict=True)
-    ):
+    if [w.text for w in words] == [o.text for o in written]:
         match = {n: n for n in range(len(words))}
     else:
         free = dict(enumerate(written))
@@ -178,7 +179,7 @@ def restore_words(cues: list[Cue], source: Source, reach: float = 2.0) -> list[W
         last = n + 1
         while last < len(words) and last not in match and words[last].start < written[i].end:
             last += 1
-        pieces = _split_pieces([w.text for w in words[n:last]], originals[i].text)
+        pieces = _split_pieces([w.text for w in words[n:last]], originals[i].text, clean)
         if pieces:
             texts[n:last] = pieces
         else:

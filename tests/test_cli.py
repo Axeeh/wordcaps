@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from wordcaps.cli import _group, build_parser, main
-from wordcaps.models import Source, Word, load_captions, save_captions
+from wordcaps.models import Source, Word, load_captions, load_source, save_captions
 from wordcaps.style import load_style
 
 
@@ -137,3 +137,12 @@ def test_a_broken_source_only_stops_restyle(tmp_path, capsys, source):
     assert main(["export", str(src)]) == 0
     assert "Hello" in capsys.readouterr().out
     assert main(["restyle", str(src)]) == (0 if source is None else 2)
+
+
+def test_restyle_chain_with_very_precise_times(tmp_path):
+    src = tmp_path / "c.json"
+    src.write_text(json.dumps({"words": [["Go.", 0, 0.10001], ["Home.", 0.4, 0.7]]}))
+    reel, wide = tmp_path / "reel.json", tmp_path / "wide.json"
+    assert main(["restyle", str(src), "-o", str(reel)]) == 0
+    assert main(["restyle", str(reel), "--style", "landscape", "-o", str(wide)]) == 0
+    assert load_source(wide).words == [Word("Go.", 0, 0.1), Word("Home.", 0.4, 0.7)]

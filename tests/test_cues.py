@@ -93,6 +93,19 @@ def test_restore_gives_a_split_word_its_case_and_punctuation_back():
     assert [x.text for x in restore_words(cues, source)] == ["(Two", "three),", "end"]
 
 
+def test_restore_keeps_split_pieces_typed_in_their_own_case():
+    plain = {"uppercase": False, "strip_punctuation": False}
+    source = Source([w("Twothree,", 0, 0.8)], plain)
+    cues = [Cue([w("two", 0, 0.4), w("three", 0.4, 0.8)])]
+    assert [x.text for x in restore_words(cues, source)] == ["two", "three"]
+
+
+def test_restore_follows_swapped_words():
+    cues, source = reel(w("Go.", 0, 0.3), w("home", 1.0, 1.3))
+    cues[0].words[0].text, cues[1].words[0].text = "HOME", "GO"
+    assert [x.text for x in restore_words(cues, source)] == ["home", "Go."]
+
+
 def test_restore_keeps_added_words_as_typed():
     cues, source = reel(w("Hi", 0, 0.2))
     cues[0].words.append(w("NASA", 0.2, 0.4))

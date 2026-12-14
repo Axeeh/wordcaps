@@ -188,6 +188,8 @@ def cmd_restyle(args) -> int:
             log(f"note: {src} does not hold the original text (made by hand or by wordcaps "
                 "0.1), so capitals and punctuation stay as they are")
             words = [w for c in cues for w in c.words]
+    # as precise as the file, so grouping the saved source again gives the same captions
+    words = [Word(w.text, round(w.start, 4), round(w.end, 4)) for w in words]
     cues = _group(words, style)
     if not cues:
         raise WordcapsError(f"nothing left to show with style {args.style}: "
