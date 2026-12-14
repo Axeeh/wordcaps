@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from wordcaps.cli import _group, build_parser, main
 from wordcaps.models import Source, Word, load_captions, save_captions
 from wordcaps.style import load_style
@@ -117,3 +119,21 @@ def test_export_to_a_pipe_is_utf8(tmp_path):
                          capture_output=True, env=env)
     assert res.returncode == 0, res.stderr
     assert "\u65e5\u672c" in res.stdout.decode("utf-8")
+
+
+def test_restyle_refuses_to_write_an_empty_file(tmp_path, capsys):
+    src = tmp_path / "dots.json"
+    src.write_text(json.dumps({"words": [["...", 0, 0.3]]}))
+    assert main(["restyle", str(src), "--style", "reel"]) == 2
+    assert "nothing left to show" in capsys.readouterr().err
+    assert not (tmp_path / "dots.reel.json").exists()
+
+
+@pytest.mark.parametrize("source", [None, "x", {"words": None}, {"options": {}, "words": [1]},
+                                    {"options": {"max_words": "a"}, "words": []}])
+def test_a_broken_source_only_stops_restyle(tmp_path, capsys, source):
+    src = tmp_path / "c.json"
+    src.write_text(json.dumps({"cues": [{"words": [["Hello", 0, 1]]}], "source": source}))
+    assert main(["export", str(src)]) == 0
+    assert "Hello" in capsys.readouterr().out
+    assert main(["restyle", str(src)]) == (0 if source is None else 2)

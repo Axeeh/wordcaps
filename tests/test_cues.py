@@ -87,6 +87,32 @@ def test_restore_gives_retyped_words_their_case_back(heard, typed, expected):
     assert restore_words(cues, source) == [w(expected, 0, 0.4)]
 
 
+def test_restore_gives_a_split_word_its_case_and_punctuation_back():
+    cues, source = reel(w("(Twothree),", 0, 0.8), w("end", 0.8, 1.0))
+    cues[0].words[:1] = [w("TWO", 0, 0.4), w("THREE", 0.4, 0.8)]
+    assert [x.text for x in restore_words(cues, source)] == ["(Two", "three),", "end"]
+
+
+def test_restore_keeps_added_words_as_typed():
+    cues, source = reel(w("Hi", 0, 0.2))
+    cues[0].words.append(w("NASA", 0.2, 0.4))
+    assert restore_words(cues, source) == [w("Hi", 0, 0.2), w("NASA", 0.2, 0.4)]
+
+
+def test_restore_keeps_an_end_moved_up_to_the_next_caption():
+    cues, source = reel(w("Go.", 0, 0.3), w("Home.", 1.0, 1.2))
+    cues[0].words[0].end = 1.0
+    assert restore_words(cues, source) == [w("Go.", 0, 1.0), w("Home.", 1.0, 1.2)]
+
+
+def test_restore_keeps_the_order_of_lookalikes_after_a_shift():
+    # both are shown as MASSE, and the first one lands where the second was
+    cues, source = reel(w("Ma\u00dfe", 0, 0.3), w("Masse.", 0.5, 0.8))
+    for word in (word for c in cues for word in c.words):
+        word.start, word.end = word.start + 0.5, word.end + 0.5
+    assert [x.text for x in restore_words(cues, source)] == ["Ma\u00dfe", "Masse."]
+
+
 def test_restore_respects_deleted_split_and_retimed_words():
     cues, source = reel(w("One", 0, 0.2), w("twothree", 0.2, 0.8), w("Four.", 0.8, 1.0))
     cues = [Cue([w("TWO", 0.2, 0.5), w("THREE", 0.5, 0.8)]), Cue([w("FOUR", 0.9, 1.4)])]

@@ -74,9 +74,10 @@ Then two timing rules make the karaoke feel continuous:
 The captions file stores words as they appear on screen, so what you edit is
 what you get. That loses capitals and punctuation, so the file also keeps the
 words as heard, under `source`, with the options they were grouped with.
-`wordcaps restyle` (`cues.restore_words`) matches each caption word to its
-source by start time and text, puts the original text back unless the word was
-edited, and groups again with the new style.
+`wordcaps restyle` (`cues.restore_words`) groups the source again with those
+options to know what was first written to the file. What differs is a manual
+edit and is kept, the rest goes back to the original text, and everything is
+grouped again with the new style.
 
 ## 5. Render and encode (`render.py`, `video.py`)
 

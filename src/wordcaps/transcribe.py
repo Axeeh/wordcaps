@@ -18,7 +18,7 @@ from typing import Protocol
 
 from . import whisper_models
 from .align import plan_segments
-from .audio import Analysis, analyze, extract_wav, read_wav
+from .audio import SAMPLE_RATE, Analysis, analyze, extract_wav, read_wav
 from .models import Word, WordcapsError
 
 WHISPER_CPP_BINARIES = ("whisper-cli", "whisper-cpp")
@@ -128,7 +128,10 @@ class FasterWhisper:
     def transcribe(self, wav: Path, language: str | None) -> list[Word]:
         # samples, not the path: faster-whisper opens files with PyAV, whose new
         # releases keep breaking it, and the audio is decoded already
-        samples, _ = read_wav(wav)
+        samples, rate = read_wav(wav)
+        if rate != SAMPLE_RATE:
+            with tempfile.TemporaryDirectory() as tmp:
+                samples, _ = read_wav(extract_wav(wav, Path(tmp) / "a.wav"))
         segments, _ = self._model.transcribe(samples.astype("float32"), language=language,
                                              word_timestamps=True, hotwords=self.hotwords)
         # same convention as whisper.cpp: no leading space means the piece

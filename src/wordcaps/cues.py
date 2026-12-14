@@ -99,52 +99,95 @@ def _unstyle(text: str, original: str, options: dict) -> str:
     return text
 
 
+def _split_pieces(typed: list[str], original: str) -> list[str] | None:
+    """The slices of ``original`` behind a word split by hand, or None if the
+    typed pieces do not add up to it: ``TWO`` + ``THREE`` from ``Twothree,``
+    gives ``Two`` + ``three,``."""
+    bare = clean_text(original, uppercase=False, strip_punctuation=True)
+    if len(typed) < 2 or "".join(typed).casefold() != bare.casefold():
+        return None
+    if sum(map(len, typed)) != len(bare):  # case folding changed the length
+        return None
+    head, _, tail = original.strip().partition(bare)
+    out, at = [], 0
+    for piece in typed:
+        out.append(bare[at:at + len(piece)])
+        at += len(piece)
+    out[0] = head + out[0]
+    out[-1] += tail
+    return out
+
+
 def restore_words(cues: list[Cue], source: Source, reach: float = 2.0) -> list[Word]:
     """Undo the styling of ``cues``: the original words plus any manual edit.
 
-    An untouched word gets its original text and end back. An edited one keeps
-    the edit, a deleted one stays deleted, an added one is taken as it is.
-    Each word is looked up in the source by start time and text, then by text
-    alone within ``reach`` seconds (retimed by hand), then by start time alone
-    (retyped by hand).
+    Grouping the source again gives the words exactly as they were written to
+    the file, so whatever differs from that was edited by hand. An untouched
+    word gets its original text and end back, an edited one keeps the edit, a
+    deleted one stays deleted and an added one is taken as it is.
+
+    If the words still pair up one to one, that is the match. Otherwise each
+    word is looked up by start time and text, then by text alone within
+    ``reach`` seconds (retimed), then by start time alone (retyped).
     """
-    clean = {k: bool(source.options.get(k)) for k in ("uppercase", "strip_punctuation")}
-    shown = [(w, clean_text(w.text, **clean)) for w in source.words]
+    opts = source.options
+    clean = {k: bool(opts.get(k)) for k in ("uppercase", "strip_punctuation")}
+    limits = {k: opts[k] for k in ("max_words", "max_chars", "max_pause") if k in opts}
+    # originals[i] was written to the file as written[i]
+    originals = [w for w in source.words if clean_text(w.text, **clean)]
+    written = [w for c in group_words(source.words, **clean, **limits) for w in c.words]
     # a lone ellipsis, say: the style hid it, nobody deleted it
-    out = [w for w, text in shown if not text]
-    shown = [(w, text) for w, text in shown if text]
-    following = [w.start for w, _ in shown[1:]] + [None]
+    out = [w for w in source.words if not clean_text(w.text, **clean)]
+
+    def same(a: float, b: float) -> bool:
+        return round(a, 4) == round(b, 4)
 
     words = [w for c in cues for w in c.words]
-    match: dict[int, int] = {}  # index in words -> index in shown
-    free = dict(enumerate(shown))
+    match: dict[int, int] = {}  # index in words -> index in written
+    if len(words) == len(written) and all(
+        w.text == o.text or same(w.start, o.start) for w, o in zip(words, written, strict=True)
+    ):
+        match = {n: n for n in range(len(words))}
+    else:
+        free = dict(enumerate(written))
 
-    def claim(n: int, candidates: list[tuple[float, int]]) -> None:
-        if candidates:
-            match[n] = min(candidates)[1]
-            del free[match[n]]
+        def claim(n: int, candidates: list[tuple[float, int]]) -> None:
+            if candidates:
+                match[n] = min(candidates)[1]
+                del free[match[n]]
 
-    by_start: dict[float, list[int]] = defaultdict(list)
-    for i, (src, _) in free.items():
-        by_start[round(src.start, 4)].append(i)
-    same_start = [by_start.get(round(w.start, 4), []) for w in words]
-    for n, w in enumerate(words):  # untouched
-        claim(n, [(0, i) for i in same_start[n] if i in free and free[i][1] == w.text])
-    for n, w in enumerate(words):  # moved
-        if n not in match:
-            claim(n, [(abs(src.start - w.start), i) for i, (src, text) in free.items()
-                      if text == w.text and abs(src.start - w.start) <= reach])
-    for n in range(len(words)):  # retyped
-        if n not in match:
-            claim(n, [(0, i) for i in same_start[n] if i in free])
+        by_start: dict[float, list[int]] = defaultdict(list)
+        for i, o in free.items():
+            by_start[round(o.start, 4)].append(i)
+        same_start = [by_start.get(round(w.start, 4), []) for w in words]
+        for n, w in enumerate(words):  # untouched
+            claim(n, [(0, i) for i in same_start[n] if i in free and free[i].text == w.text])
+        for n, w in enumerate(words):  # retimed
+            if n not in match:
+                claim(n, [(abs(o.start - w.start), i) for i, o in free.items()
+                          if o.text == w.text and abs(o.start - w.start) <= reach])
+        for n in range(len(words)):  # retyped
+            if n not in match:
+                claim(n, [(0, i) for i in same_start[n] if i in free])
+
+    texts = [w.text for w in words]  # added words stay as typed
+    for n, i in match.items():
+        if texts[n] == written[i].text:
+            texts[n] = originals[i].text
+            continue
+        last = n + 1
+        while last < len(words) and last not in match and words[last].start < written[i].end:
+            last += 1
+        pieces = _split_pieces([w.text for w in words[n:last]], originals[i].text)
+        if pieces:
+            texts[n:last] = pieces
+        else:
+            texts[n] = _unstyle(texts[n], originals[i].text, clean)
 
     for n, w in enumerate(words):
-        if n not in match:
-            out.append(Word(_unstyle(w.text, "", clean), w.start, w.end))
-            continue
-        src, text = shown[match[n]]
-        # grouping stretches a word up to the next one: that is not an edit
-        end = src.end if w.end == following[match[n]] and src.end > w.start else w.end
-        out.append(Word(src.text if w.text == text else _unstyle(w.text, src.text, clean),
-                        w.start, end))
+        end = w.end
+        # grouping stretched this word up to the next one
+        if n in match and same(end, written[match[n]].end) and originals[match[n]].end > w.start:
+            end = originals[match[n]].end
+        out.append(Word(texts[n], w.start, end))
     return sorted(out, key=lambda w: w.start)

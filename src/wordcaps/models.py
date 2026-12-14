@@ -144,10 +144,15 @@ def load_source(path: str | Path) -> Source | None:
     raw = _read_json(path).get("source")
     if raw is None:
         return None
-    if not isinstance(raw, dict) or not isinstance(raw.get("options", {}), dict):
-        raise WordcapsError(f"{path}: source must hold options and words")
-    words = [_parse_word(w, f"{path}: source") for w in raw.get("words", [])]
-    return Source(words, raw.get("options", {}))
+    options = raw.get("options") if isinstance(raw, dict) else None
+    words = raw.get("words") if isinstance(raw, dict) else None
+    if not isinstance(options, dict) or not isinstance(words, list):
+        raise WordcapsError(f"{path}: source must hold options and words. Remove it to go on "
+                            "without the original text")
+    for key in ("max_words", "max_chars", "max_pause"):
+        if key in options and not isinstance(options[key], int | float):
+            raise WordcapsError(f"{path}: source option {key} must be a number")
+    return Source([_parse_word(w, f"{path}: source") for w in words], options)
 
 
 def load_captions(path: str | Path) -> tuple[list[Cue], list[Word], str | None]:

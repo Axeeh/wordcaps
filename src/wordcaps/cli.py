@@ -75,7 +75,10 @@ def _cues_from_file(path: str, style: Style) -> tuple[list[Cue], str | None]:
 
 def _hint_restyle(path: str, style: Style) -> None:
     """Captions keep the words and line lengths of the style they were made for."""
-    source = load_source(path)
+    try:
+        source = load_source(path)
+    except WordcapsError:  # only restyle needs it, so only restyle complains
+        return
     if source and source.options != style.grouping():
         log(f"note: {path} was made for a style with other capitals, punctuation or caption "
             "lengths, and is used as it is. To adapt it, run `wordcaps restyle` on it with "
@@ -186,6 +189,9 @@ def cmd_restyle(args) -> int:
                 "0.1), so capitals and punctuation stay as they are")
             words = [w for c in cues for w in c.words]
     cues = _group(words, style)
+    if not cues:
+        raise WordcapsError(f"nothing left to show with style {args.style}: "
+                            "the captions are only punctuation, which it removes")
     save_captions(out, cues, lang, Source(words, style.grouping()))
     log(f"{len(words)} words in {len(cues)} captions")
     log(f"wrote {out}")

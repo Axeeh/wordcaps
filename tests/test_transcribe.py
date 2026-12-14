@@ -90,6 +90,35 @@ def test_faster_whisper_gets_the_vocabulary(monkeypatch, silence, vocab, hotword
     assert seen["audio"].dtype == "float32" and len(seen["audio"]) == 1600
 
 
+def test_faster_whisper_resamples_other_rates(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from wordcaps.transcribe import FasterWhisper
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    path = tmp_path / "48k.wav"
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(48000)
+        f.writeframes(bytes(96000))  # one second
+    seen = []
+
+    class Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            seen.append(len(audio))
+            return [], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    FasterWhisper("base").transcribe(path, "en")
+    assert seen == [16000]
+
+
 @pytest.mark.parametrize("help_text, carried", [("--prompt", False),
                                                 ("--prompt --carry-initial-prompt", True)])
 def test_whisper_cpp_gets_the_vocabulary(monkeypatch, tmp_path, help_text, carried):
