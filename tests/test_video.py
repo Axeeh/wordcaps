@@ -70,3 +70,17 @@ def test_preview_and_sheet(make_video, captions, tmp_path):
     sheet = tmp_path / "s.jpg"
     assert main(["sheet", str(src), "-o", str(sheet), "--count", "4", "--cols", "2"]) == 0
     assert Image.open(sheet).size == (400, 712)
+
+
+def test_burn_with_a_non_ascii_file_name(make_video, captions, tmp_path):
+    # ffprobe answers in UTF-8, which is not the default encoding on Windows
+    src = make_video().rename(tmp_path / "\u00c1rbol \u65e5\u672c.mp4")
+    out = tmp_path / "\u00c1rbol.captioned.mp4"
+    assert main(["burn", str(src), "-o", str(out), "--captions", str(captions)]) == 0
+    assert probe(out).has_audio
+
+
+def test_ffmpeg_failure_is_reported(make_video, captions, tmp_path, capsys):
+    out = tmp_path / "missing folder" / "out.mp4"
+    assert main(["burn", str(make_video()), "-o", str(out), "--captions", str(captions)]) == 2
+    assert "ffmpeg failed" in capsys.readouterr().err

@@ -47,7 +47,7 @@ def extract_wav(
     if duration:
         cmd += ["-t", f"{duration:.3f}"]
     cmd += ["-vn", "-ac", "1", "-ar", str(sample_rate), "-c:a", "pcm_s16le", "-y", str(dest)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise WordcapsError(f"ffmpeg could not read the audio of {src}:\n{res.stderr.strip()}")
     return Path(dest)

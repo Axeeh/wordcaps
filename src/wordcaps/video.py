@@ -43,7 +43,7 @@ def probe(path: str | Path) -> VideoInfo:
     """Display size (after rotation metadata), frame rate and duration."""
     cmd = [require_tool("ffprobe"), "-v", "error", "-show_streams", "-show_format",
            "-of", "json", str(path)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
+    res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise WordcapsError(f"cannot read {path}:\n{res.stderr.strip()}")
     data = json.loads(res.stdout)
@@ -79,7 +79,7 @@ def _pipe_frames(cmd: list[str], renderer: OverlayRenderer, count: int, label: s
                     print(f"\r{label} {(n + 1) * 100 // count:3d}%", end="", file=sys.stderr,
                           flush=True)
             proc.stdin.close()
-        except BrokenPipeError:
+        except OSError:  # ffmpeg quit early: broken pipe, or EINVAL on Windows
             pass
         code = proc.wait()
         print(file=sys.stderr)
@@ -117,7 +117,7 @@ def grab_frame(src: str | Path, t: float) -> Image.Image:
         out = Path(tmp) / "f.png"
         cmd = [require_tool("ffmpeg"), "-v", "error", "-ss", f"{t:.3f}", "-i", str(src),
                "-frames:v", "1", "-y", str(out)]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
         if res.returncode != 0 or not out.is_file():
             raise WordcapsError(f"cannot read a frame at {t:.2f}s from {src}")
         return Image.open(out).convert("RGBA")

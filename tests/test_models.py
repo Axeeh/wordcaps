@@ -2,7 +2,15 @@ import json
 
 import pytest
 
-from wordcaps.models import Cue, Word, WordcapsError, load_captions, save_captions
+from wordcaps.models import (
+    Cue,
+    Source,
+    Word,
+    WordcapsError,
+    load_captions,
+    load_source,
+    save_captions,
+)
 
 
 def test_roundtrip(tmp_path):
@@ -41,3 +49,19 @@ def test_rejects_bad_files(tmp_path, payload, message):
 def test_missing_file():
     with pytest.raises(WordcapsError, match="not found"):
         load_captions("/nope/c.json")
+
+
+def test_source_roundtrip(tmp_path):
+    path = tmp_path / "c.json"
+    words = [Word(f"w{i},", i, i + 0.5) for i in range(20)]
+    source = Source(words, {"uppercase": True, "max_words": 3})
+    save_captions(path, [Cue([Word("W0", 0, 0.5)])], "en", source)
+    assert load_source(path) == source
+    cues, loose, lang = load_captions(path)
+    assert len(cues) == 1 and loose == [] and lang == "en"
+
+
+def test_files_without_source(tmp_path):
+    path = tmp_path / "c.json"
+    save_captions(path, [Cue([Word("W0", 0, 0.5)])])
+    assert load_source(path) is None

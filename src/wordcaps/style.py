@@ -20,6 +20,8 @@ from .models import WordcapsError
 
 RGB = tuple[int, int, int]
 HIGHLIGHT_MODES = ("color", "box", "pop")
+# the options that decide the words of a caption, not how they are drawn
+GROUPING_OPTIONS = ("uppercase", "strip_punctuation", "max_words", "max_chars", "max_pause")
 
 
 def parse_color(value) -> RGB:
@@ -91,6 +93,9 @@ class Style:
         if self.max_words < 1 or self.max_chars < 1:
             raise WordcapsError("max_words and max_chars must be at least 1")
         return self
+
+    def grouping(self) -> dict:
+        return {k: getattr(self, k) for k in GROUPING_OPTIONS}
 
     def to_toml(self) -> str:
         lines = []

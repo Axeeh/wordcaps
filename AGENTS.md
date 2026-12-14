@@ -10,7 +10,7 @@ Read `README.md` for the user view and `docs/how-it-works.md` for the pipeline.
 
 - `src/wordcaps/`: `audio.py` (ffmpeg decode, RMS envelope, speech blocks),
   `transcribe.py` (whisper.cpp and faster-whisper backends), `align.py`
-  (segment planning, word edge snapping), `cues.py` (grouping), `style.py` +
+  (segment planning, word edge snapping), `cues.py` (grouping, and undoing it for `restyle`), `style.py` +
   `presets/*.toml`, `render.py` (Pillow frames, cached by state), `video.py`
   (probe, burn, alpha overlay, preview, contact sheet), `export.py`
   (SRT/VTT/ASS), `verify.py` (speech coverage), `cli.py`.

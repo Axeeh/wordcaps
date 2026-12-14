@@ -90,7 +90,18 @@ The captions file keeps one caption per line, so it stays easy to edit:
 ```
 
 Each word is `[text, start, end]` in seconds. Add `"lines": [0, 2]` to a cue to
-force a line break before its third word.
+force a line break before its third word. The `source` part at the end of the
+file keeps the words as they were heard: leave it alone, `wordcaps restyle`
+needs it.
+
+Names and technical terms are what Whisper misses most. List them up front and
+there is less to fix:
+
+```bash
+wordcaps burn talk.mp4 --lang en --vocab "Kubernetes, Grafana, Ada Lovelace"
+```
+
+A few dozen words at most: Whisper only reads the first couple of hundred tokens.
 
 ## Styles
 
@@ -131,6 +142,19 @@ wordcaps styles --show reel    # every option, with its current value
 
 ![An emphasis word popping in a colored box](docs/emphasis.png)
 
+Colors, fonts and positions apply to any captions file. Capitals, punctuation
+and words per caption are part of the file itself, so to move to a style that
+changes those, regroup it first. Nothing is transcribed again, and the typos you
+fixed stay fixed:
+
+```bash
+wordcaps restyle talk.captioned.json --style landscape
+wordcaps burn talk.mp4 --captions talk.captioned.landscape.json --style landscape
+```
+
+Captions are regrouped from scratch, so line breaks and captions you split or
+joined by hand are not carried over.
+
 Iterate on a style without rendering the whole video:
 
 ```bash
@@ -160,6 +184,7 @@ the box and pop animations exist only in burned-in video.
 |---|---|
 | `wordcaps burn VIDEO` | Transcribe (or read `--captions`) and burn captions in |
 | `wordcaps transcribe VIDEO` | Only write the editable captions file |
+| `wordcaps restyle CAPTIONS --style NAME` | Regroup a captions file for another style |
 | `wordcaps preview VIDEO CAPTIONS --at T` | Render one frame, to check a style |
 | `wordcaps export CAPTIONS -o file.srt` | Convert to SRT, VTT or ASS |
 | `wordcaps verify VIDEO CAPTIONS` | Report speech with no caption on screen |
@@ -168,7 +193,8 @@ the box and pop animations exist only in burned-in video.
 | `wordcaps models list / download NAME` | Manage whisper.cpp models |
 | `wordcaps doctor` | Check ffmpeg, backends, models and fonts |
 
-Useful flags: `--lang` (default auto-detect), `--model` (`base`, `small`,
+Useful flags: `--lang` (default auto-detect), `--vocab` (names to spell right),
+`--model` (`base`, `small`,
 `large-v3-turbo`, or a path to a `.bin`), `--backend`, `--threshold` (speech
 level in dBFS, or `auto` for noisy recordings), `--crf` for output quality.
 

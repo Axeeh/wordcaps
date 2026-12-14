@@ -35,7 +35,8 @@ def font_file(spec: str) -> str:
     if p.suffix.lower() in (".ttf", ".otf", ".ttc"):
         raise WordcapsError(f"font file not found: {p}")
     if shutil.which("fc-match"):
-        res = subprocess.run(["fc-match", "-f", "%{file}", spec], capture_output=True, text=True)
+        res = subprocess.run(["fc-match", "-f", "%{file}", spec], capture_output=True,
+                             encoding="utf-8", errors="replace")
         found = res.stdout.strip()
         if res.returncode == 0 and found and Path(found).is_file():
             return found
