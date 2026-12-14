@@ -1,10 +1,22 @@
 import os
 import shutil
+import wave
 from pathlib import Path
 
 import pytest
 
 from wordcaps.transcribe import merge_tokens
+
+
+@pytest.fixture
+def silence(tmp_path):
+    path = tmp_path / "x.wav"
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(16000)
+        f.writeframes(bytes(3200))
+    return path
 
 
 def test_merge_tokens_joins_subwords_and_drops_tags():
@@ -30,7 +42,7 @@ def test_faster_whisper_load_failure_is_actionable(monkeypatch):
         FasterWhisper("base")
 
 
-def test_faster_whisper_joins_hyphenated_pieces(monkeypatch):
+def test_faster_whisper_joins_hyphenated_pieces(monkeypatch, silence):
     import sys
     import types
 
@@ -49,9 +61,47 @@ def test_faster_whisper_joins_hyphenated_pieces(monkeypatch):
             return [seg], None
 
     monkeypatch.setitem(sys.modules, "faster_whisper", W(WhisperModel=Model))
-    words = FasterWhisper("base").transcribe(Path("x.wav"), "en")
+    words = FasterWhisper("base").transcribe(silence, "en")
     assert [(w.text, w.start, w.end) for w in words] == [
         ("how", 0.0, 0.2), ("word-by-word", 0.2, 0.8), ("captions", 0.8, 1.2)]
+
+
+@pytest.mark.parametrize("vocab, hotwords", [((), None), (["Ada", "Plasma"], "Ada, Plasma")])
+def test_faster_whisper_gets_the_vocabulary(monkeypatch, silence, vocab, hotwords):
+    import sys
+    import types
+
+    from wordcaps.transcribe import get_backend
+
+    seen = {}
+
+    class Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            seen.update(kwargs, audio=audio)
+            return [], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
+    get_backend("faster-whisper", vocab=vocab).transcribe(silence, "en")
+    assert seen["hotwords"] == hotwords
+    # decoded samples: opening files is where new PyAV releases break it
+    assert seen["audio"].dtype == "float32" and len(seen["audio"]) == 1600
+
+
+@pytest.mark.parametrize("help_text, carried", [("--prompt", False),
+                                                ("--prompt --carry-initial-prompt", True)])
+def test_whisper_cpp_gets_the_vocabulary(monkeypatch, tmp_path, help_text, carried):
+    from wordcaps.transcribe import WhisperCpp
+
+    model = tmp_path / "m.bin"
+    model.touch()
+    monkeypatch.setattr(WhisperCpp, "_help", lambda self: help_text)
+    assert WhisperCpp(str(model), binary="w").prompt == []
+    prompt = WhisperCpp(str(model), binary="w", vocab=["Ada", "Plasma"]).prompt
+    assert prompt[:2] == ["--prompt", "Ada, Plasma"]
+    assert ("--carry-initial-prompt" in prompt) == carried
 
 
 @pytest.mark.whisper

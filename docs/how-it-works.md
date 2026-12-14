@@ -39,6 +39,9 @@ sub-word tokens back into words: a token that does not start with a space
 continues the previous word. Bracketed tags such as `[BLANK_AUDIO]` are
 dropped.
 
+`--vocab` reaches whisper.cpp as the initial prompt and faster-whisper as
+hotwords. Both nudge the model towards a spelling, neither forces it.
+
 ## 3. Snap word edges to the voice (`align.refine_words`)
 
 For every word:
@@ -67,6 +70,13 @@ Then two timing rules make the karaoke feel continuous:
   highlight never blinks off between words;
 - gaps between captions shorter than 0.3 s are closed, so captions do not
   flicker during a quick breath.
+
+The captions file stores words as they appear on screen, so what you edit is
+what you get. That loses capitals and punctuation, so the file also keeps the
+words as heard, under `source`, with the options they were grouped with.
+`wordcaps restyle` (`cues.restore_words`) matches each caption word to its
+source by start time and text, puts the original text back unless the word was
+edited, and groups again with the new style.
 
 ## 5. Render and encode (`render.py`, `video.py`)
 

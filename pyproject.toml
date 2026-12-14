@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wordcaps"
-version = "0.1.0"
+version = "0.2.0"
 description = "Word-by-word karaoke captions for any video, generated and burned in locally with Whisper."
 readme = "README.md"
 license = "MIT"
@@ -34,7 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-faster-whisper = ["faster-whisper>=1.0"]
+faster-whisper = ["faster-whisper>=1.0.2"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]

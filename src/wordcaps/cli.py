@@ -14,10 +14,18 @@ from pathlib import Path
 from . import __version__, whisper_models
 from .align import refine_words
 from .audio import analyze, extract_wav
-from .cues import group_words
+from .cues import group_words, restore_words
 from .export import to_ass, to_srt, to_vtt
 from .fonts import BUNDLED, font_file
-from .models import Cue, Word, WordcapsError, load_captions, save_captions
+from .models import (
+    Cue,
+    Source,
+    Word,
+    WordcapsError,
+    load_captions,
+    load_source,
+    save_captions,
+)
 from .render import OverlayRenderer
 from .style import Style, load_style, preset_names
 from .verify import check_coverage
@@ -57,14 +65,7 @@ def _threshold(value: str) -> float | None:
 
 
 def _group(words: list[Word], style: Style) -> list[Cue]:
-    return group_words(
-        words,
-        max_words=style.max_words,
-        max_chars=style.max_chars,
-        max_pause=style.max_pause,
-        uppercase=style.uppercase,
-        strip_punctuation=style.strip_punctuation,
-    )
+    return group_words(words, **style.grouping())
 
 
 def _cues_from_file(path: str, style: Style) -> tuple[list[Cue], str | None]:
@@ -72,10 +73,23 @@ def _cues_from_file(path: str, style: Style) -> tuple[list[Cue], str | None]:
     return (cues or _group(loose, style)), lang
 
 
-def _transcribe(args, style: Style) -> tuple[list[Cue], str | None]:
+def _hint_restyle(path: str, style: Style) -> None:
+    """Captions keep the words and line lengths of the style they were made for."""
+    source = load_source(path)
+    if source and source.options != style.grouping():
+        log(f"note: {path} was made for a style with other capitals, punctuation or caption "
+            "lengths, and is used as it is. To adapt it, run `wordcaps restyle` on it with "
+            "the same --style and --set options.")
+
+
+def _vocab(value: str) -> list[str]:
+    return [w for w in (" ".join(part.split()) for part in value.split(",")) if w]
+
+
+def _transcribe(args, style: Style) -> tuple[list[Cue], str | None, Source]:
     from .transcribe import get_backend, transcribe_media
 
-    backend = get_backend(args.backend, args.model)
+    backend = get_backend(args.backend, args.model, vocab=args.vocab)
     log(f"speech-to-text: {backend.name}, model {args.model}")
     lang = None if args.lang == "auto" else args.lang
     words, analysis = transcribe_media(args.input, backend, language=lang,
@@ -89,7 +103,7 @@ def _transcribe(args, style: Style) -> tuple[list[Cue], str | None]:
                 f"{a.after[0]:.2f}-{a.after[1]:.2f} ({a.note})")
     cues = _group(words, style)
     log(f"{len(words)} words in {len(cues)} captions")
-    return cues, lang
+    return cues, lang, Source(words, style.grouping())
 
 
 def _coverage(video: str, cues: list[Cue], threshold: float | None) -> bool:
@@ -126,10 +140,11 @@ def cmd_burn(args) -> int:
 
     if args.captions:
         cues, lang = _cues_from_file(args.captions, style)
+        _hint_restyle(args.captions, style)
     else:
-        cues, lang = _transcribe(args, style)
+        cues, lang, source = _transcribe(args, style)
         cap = out.with_name(f"{out.stem}.json")
-        save_captions(cap, cues, lang)
+        save_captions(cap, cues, lang, source)
         log(f"captions saved to {cap} (edit it and pass --captions to re-render)")
 
     log(f"{info.width}x{info.height} @ {float(info.fps):.3f} fps, {info.duration:.1f}s, "
@@ -147,10 +162,32 @@ def cmd_burn(args) -> int:
 
 def cmd_transcribe(args) -> int:
     style = _style(args)
-    cues, lang = _transcribe(args, style)
+    cues, lang, source = _transcribe(args, style)
     src = Path(args.input)
     out = Path(args.output or src.with_name(f"{src.stem}.json"))
-    save_captions(out, cues, lang)
+    save_captions(out, cues, lang, source)
+    log(f"wrote {out}")
+    return 0
+
+
+def cmd_restyle(args) -> int:
+    style = _style(args)
+    src = Path(args.captions)
+    out = Path(args.output or src.with_name(f"{src.stem}.{Path(args.style).stem}.json"))
+    if out.resolve() == src.resolve():
+        raise WordcapsError("output would overwrite the input")
+    cues, words, lang = load_captions(src)
+    if cues:
+        source = load_source(src)
+        if source:
+            words = restore_words(cues, source)
+        else:
+            log(f"note: {src} does not hold the original text (made by hand or by wordcaps "
+                "0.1), so capitals and punctuation stay as they are")
+            words = [w for c in cues for w in c.words]
+    cues = _group(words, style)
+    save_captions(out, cues, lang, Source(words, style.grouping()))
+    log(f"{len(words)} words in {len(cues)} captions")
     log(f"wrote {out}")
     return 0
 
@@ -161,6 +198,7 @@ def cmd_preview(args) -> int:
     style = _style(args)
     info = probe(args.input)
     cues, _ = _cues_from_file(args.captions, style)
+    _hint_restyle(args.captions, style)
     t = args.at
     if t is None:
         c = cues[0]
@@ -175,6 +213,7 @@ def cmd_preview(args) -> int:
 def cmd_export(args) -> int:
     style = _style(args)
     cues, _ = _cues_from_file(args.captions, style)
+    _hint_restyle(args.captions, style)
     fmt = args.format or (Path(args.output).suffix.lstrip(".") if args.output else "srt")
     if fmt == "srt":
         text = to_srt(cues)
@@ -243,7 +282,7 @@ def cmd_doctor(args) -> int:
         row(tool, bool(path), path or "missing (required)")
     if shutil.which("ffmpeg"):
         enc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, encoding="utf-8", errors="replace").stdout
         for codec, use in (("libx264", "burn"), ("prores_ks", "--overlay-only")):
             row(codec, codec in enc, f"needed for {use}")
     cpp = shutil.which("whisper-cli") or shutil.which("whisper-cpp")
@@ -276,6 +315,9 @@ def _add_stt_args(p: argparse.ArgumentParser) -> None:
                    help="spoken language code, e.g. en, it (default: auto)")
     p.add_argument("--backend", default="auto", help="whisper.cpp, faster-whisper or auto")
     p.add_argument("--model", default="base", help="model name or .bin path (default: base)")
+    p.add_argument("--vocab", type=_vocab, default=[], metavar="WORDS",
+                   help="names and terms to spell right, comma separated, "
+                        'e.g. "Anthropic, Kubernetes"')
     p.add_argument("-v", "--verbose", action="store_true", help="log every timing correction")
 
 
@@ -314,6 +356,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_stt_args(p)
     _add_threshold(p)
     p.set_defaults(func=cmd_transcribe)
+
+    p = sub.add_parser("restyle", help="regroup a captions file for another style")
+    p.add_argument("captions")
+    p.add_argument("-o", "--output", help="default: CAPTIONS.STYLE.json")
+    _add_style_args(p)
+    p.set_defaults(func=cmd_restyle)
 
     p = sub.add_parser("preview", help="render one frame to check a style")
     p.add_argument("input")
@@ -360,6 +408,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        # Windows defaults to a legacy code page, which breaks `export > file.srt`
+        sys.stdout.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

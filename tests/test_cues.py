@@ -1,5 +1,7 @@
-from wordcaps.cues import clean_text, group_words
-from wordcaps.models import Word
+import pytest
+
+from wordcaps.cues import clean_text, group_words, restore_words
+from wordcaps.models import Cue, Source, Word
 
 
 def w(text, s, e):
@@ -55,3 +57,46 @@ def test_small_gaps_between_cues_are_filled():
 def test_empty_words_are_skipped():
     cues = group_words([w("...", 0, 0.1), w("ok", 0.1, 0.3)])
     assert [c.text for c in cues] == ["OK"]
+
+
+REEL = {"uppercase": True, "strip_punctuation": True}
+
+
+def reel(*words):
+    return group_words(list(words), **REEL), Source(list(words), REEL)
+
+
+def test_restore_undoes_the_styling():
+    words = [w("Hi,", 0, 0.2), w("...", 0.2, 0.25), w("we're", 0.3, 0.5), w("NASA.", 0.5, 0.9),
+             w("Bye!", 1.0, 1.3)]
+    cues, source = reel(*words)
+    assert "..." not in " ".join(c.text for c in cues)
+    assert restore_words(cues, source) == words
+
+
+@pytest.mark.parametrize("heard, typed, expected", [
+    ("Plasmo,", "PLASMA", "Plasma,"),
+    ("world", "WORD", "word"),
+    ("NASSA.", "NASA", "NASA."),
+    ("iphone", "iPhone", "iPhone"),
+    ("wow.", "WOW!", "wow!"),
+])
+def test_restore_gives_retyped_words_their_case_back(heard, typed, expected):
+    cues, source = reel(w(heard, 0, 0.4))
+    cues[0].words[0].text = typed
+    assert restore_words(cues, source) == [w(expected, 0, 0.4)]
+
+
+def test_restore_respects_deleted_split_and_retimed_words():
+    cues, source = reel(w("One", 0, 0.2), w("twothree", 0.2, 0.8), w("Four.", 0.8, 1.0))
+    cues = [Cue([w("TWO", 0.2, 0.5), w("THREE", 0.5, 0.8)]), Cue([w("FOUR", 0.9, 1.4)])]
+    assert restore_words(cues, source) == [
+        w("two", 0.2, 0.5), w("three", 0.5, 0.8), w("Four.", 0.9, 1.4)]
+
+
+def test_restore_survives_shifting_every_caption():
+    words = [w(t, i * 0.5, i * 0.5 + 0.5) for i, t in enumerate(["The", "quick,", "brown", "Fox."])]
+    cues, source = reel(*words)
+    for word in (word for c in cues for word in c.words):
+        word.start, word.end = word.start + 0.5, word.end + 0.5
+    assert [x.text for x in restore_words(cues, source)] == ["The", "quick,", "brown", "Fox."]

@@ -4,10 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- `wordcaps restyle`: regroup a captions file for another style without
+  transcribing again. Capitals, punctuation and caption lengths follow the new
+  style, and typos fixed by hand stay fixed.
+- Captions files keep the original words under `source`. Files written by 0.1
+  still work, and 0.1 can read the new ones.
+- `--vocab "Name, Other Name"` on `burn` and `transcribe`, to get names and
+  technical terms spelled right.
+- A note when a captions file is used with a style it was not grouped for.
+- The test suite runs on Windows too, and CI transcribes with a real
+  faster-whisper model.
 
 ### Fixed
 
+- faster-whisper backend: transcription crashed with recent PyAV releases
+  (`open() got an unexpected keyword argument 'metadata_errors'`).
+- Windows: videos with some accented or non-Latin file names crashed `burn`,
+  `preview` and `sheet`, and `wordcaps export` crashed on non-Latin text when
+  sent to a file or a pipe.
+- Windows: when ffmpeg stops early its error is shown instead of a traceback.
+- ASS export: the caption stays on screen during pauses between its words
+  (thanks to [@ahjin2](https://github.com/ahjin2)).
 - faster-whisper backend: hyphenated words ("word-by-word") are joined into one
   word instead of being split into pieces across captions.
 - faster-whisper backend: a model that cannot be downloaded or loaded now gives
