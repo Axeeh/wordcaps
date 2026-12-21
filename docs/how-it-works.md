@@ -123,7 +123,8 @@ being edited and sends the whole document after each change. The server checks
 it and returns the distinct pictures of each caption, drawn by `render.py`, with
 the time each one appears. The page shows them over the video, so there is no
 second renderer that could disagree with the final file. Files are written only
-on save and export.
+on save and export. Each tab has its own draft, and a save is refused once when
+the file changed after the tab opened it.
 
 Requests with another `Host` or `Origin` are refused, and changes need a custom
 header that other websites cannot send, so a page open in another tab cannot
@@ -134,5 +135,5 @@ reach your files.
 The speech blocks of step 1, plus some air around them, are what stays. Cuts
 fall on whole frames, and the audio is cut at the same instants with an 8 ms fade
 on each side, so picture and sound cannot drift apart. Word times go through the
-same map. A captioned word that no speech block touches is kept too: it was
-probably said too quietly for the threshold.
+same map. Captioned words are kept from start to end even where they fall below
+the threshold, because quiet endings do.

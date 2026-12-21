@@ -25,6 +25,7 @@ from .video import probe
 FADE = 0.008       # seconds, on each side of a cut, so the sound does not click
 MAX_CUTS = 900     # the list of cuts must fit on a Windows command line
 AUDIO_RATE = 48000
+CHUNK = 1 << 20     # audio samples held in memory at a time
 
 Span = tuple[int, int]  # frames, end excluded
 
@@ -77,7 +78,8 @@ def plan_cuts(
 
     A silence is cut only when it lasts at least ``min_silence`` seconds and
     something is left to cut once the air is kept. ``protect`` lists stretches to
-    keep even though they sound silent, such as a whispered word that has a caption.
+    keep even though they may sound silent: the words that have a caption, whose
+    quiet endings can fall below the threshold.
     """
     voiced = sorted([*blocks, *(protect or [])])
     if not voiced:
@@ -104,12 +106,6 @@ def plan_cuts(
     if not spans:
         raise WordcapsError("the speech found lies outside the video")
     return Plan(spans, fps, frame_count)
-
-
-def silent_words(words: list[Word], blocks: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Captioned words that no speech block touches: too quiet for the threshold."""
-    return [(w.start, w.end) for w in words
-            if not any(s < w.end and e > w.start for s, e in blocks)]
 
 
 def retime_words(words: list[Word], plan: Plan) -> list[Word]:
@@ -139,20 +135,22 @@ def cut_wav(src: str | Path, dest: str | Path, plan: Plan) -> None:
         for n, (a, b) in enumerate(plan.spans):
             first, last = round(a / plan.fps * rate), round(b / plan.fps * rate)
             r.setpos(min(first, r.getnframes()))
-            data = np.frombuffer(r.readframes(last - first), dtype=np.int16).reshape(-1, channels)
             # exact total length, even when the audio stops before the picture
             done += b - a
             size = round(done / plan.fps * rate) - w.tell()
-            out = np.zeros((size, channels), dtype=np.float64)
-            m = min(size, len(data))
-            out[:m] = data[:m]
-            fade = min(round(FADE * rate), size // 2)
-            ramp = np.linspace(0, 1, fade, endpoint=False)[:, None]
-            if fade and n > 0:
-                out[:fade] *= ramp
-            if fade and n < len(plan.spans) - 1:
-                out[size - fade:] *= ramp[::-1]
-            w.writeframes(np.round(out).astype(np.int16).tobytes())
+            fade = max(1, min(round(FADE * rate), size // 2))
+            for at in range(0, size, CHUNK):
+                m = min(CHUNK, size - at)
+                data = np.frombuffer(r.readframes(min(m, max(0, last - first - at))),
+                                     dtype=np.int16).reshape(-1, channels)
+                out = np.zeros((m, channels), dtype=np.float32)
+                out[:len(data)] = data
+                place = np.arange(at, at + m, dtype=np.float32)[:, None]
+                if n > 0 and at < fade:
+                    out *= np.minimum(place / fade, 1)
+                if n < len(plan.spans) - 1 and at + m > size - fade:
+                    out *= np.minimum((size - 1 - place) / fade, 1)
+                w.writeframes(np.round(out).astype(np.int16).tobytes())
 
 
 def trim_video(
@@ -178,7 +176,7 @@ def trim_video(
                            align=True)
         blocks = analyze(extract_wav(full, Path(tmp) / "mono.wav"), threshold=threshold).blocks
         plan = plan_cuts(blocks, fps, info.frame_count, min_silence=min_silence, lead=lead,
-                         tail=tail, protect=silent_words(words or [], blocks))
+                         tail=tail, protect=[(w.start, w.end) for w in words or []])
         if len(plan.spans) > MAX_CUTS:
             raise WordcapsError(f"{len(plan.spans)} cuts are too many for one go. Raise "
                                 "--min-silence, or split the video.")

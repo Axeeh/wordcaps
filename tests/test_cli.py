@@ -212,3 +212,11 @@ def test_trim_never_overwrites_its_input(make_video, capsys):
     video = make_video(duration=1.0, bursts=((0.2, 0.8),))
     assert main(["trim", str(video), "-o", str(video)]) == 2
     assert "overwrite" in capsys.readouterr().err
+
+
+def test_srt_does_not_need_the_saved_style(tmp_path, capsys):
+    p = _captions(tmp_path / "c.json", style={"extends": "gone.toml"})
+    assert main(["export", str(p)]) == 0
+    assert "HI THERE" in capsys.readouterr().out
+    assert main(["export", str(p), "-f", "ass"]) == 2
+    assert "gone.toml" in capsys.readouterr().err

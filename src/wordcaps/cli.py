@@ -135,7 +135,7 @@ def _transcribe(args, style: Style) -> tuple[list[Cue], str | None, Source]:
 
 def _coverage(video: str, cues: list[Cue], threshold: float | None) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
-        wav = extract_wav(video, Path(tmp) / "a.wav")
+        wav = extract_wav(video, Path(tmp) / "a.wav", align=True)
         analysis = analyze(wav, threshold=threshold)
     rep = check_coverage(analysis.blocks, cues)
     if rep.ok:
@@ -254,9 +254,15 @@ def cmd_preview(args) -> int:
 
 
 def cmd_export(args) -> int:
-    doc, style = _open_captions(args)
-    cues = doc.cues
     fmt = args.format or (Path(args.output).suffix.lstrip(".") if args.output else "srt")
+    if fmt in ("srt", "vtt") and args.style is None and not args.set:
+        # plain text: a saved style that cannot be found from here does not matter
+        doc = load_document(args.captions)
+        if doc.words and not doc.cues:
+            doc, _ = _open_captions(args)
+    else:
+        doc, style = _open_captions(args)
+    cues = doc.cues
     if fmt == "srt":
         text = to_srt(cues)
     elif fmt == "vtt":

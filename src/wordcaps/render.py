@@ -417,7 +417,8 @@ class OverlayRenderer:
         shown = self.title if cue is None else self.cues[cue]
         if shown is None:
             return
-        fps = min(self.fps, max_fps)
+        # a blink of a caption could fall between two frames of a slower preview
+        fps = self.fps if shown.end - shown.start < 0.25 else min(self.fps, max_fps)
         previous = None
         for n in range(math.ceil(shown.start * fps - 1e-6), math.ceil(shown.end * fps - 1e-6)):
             t = max(n / fps, shown.start)

@@ -119,7 +119,7 @@ def test_export(session):
     session.start_export(DOC)
     assert _wait(session)["state"] == "done", session.export_state
     assert session.output.is_file()
-    assert not list(session.output.parent.glob("*.part*"))
+    assert not list(session.output.parent.glob(".wordcaps-*"))
 
 
 def test_cancelled_export_keeps_the_previous_file(session, monkeypatch):
@@ -140,7 +140,7 @@ def test_cancelled_export_keeps_the_previous_file(session, monkeypatch):
     assert _wait(session)["state"] == "cancelled"
     assert session.output.read_bytes() == b"previous"
     session._export_thread.join()
-    assert not list(session.output.parent.glob("*.part*"))
+    assert not list(session.output.parent.glob(".wordcaps-*"))
 
 
 def test_loose_words_are_grouped(make_video, tmp_path):
@@ -154,3 +154,46 @@ def test_loose_words_are_grouped(make_video, tmp_path):
 def test_proxy_is_playable(session):
     from wordcaps.video import probe
     assert probe(session.proxy()).height == 320
+
+
+def test_export_never_touches_the_input(make_video, tmp_path):
+    # the input has the very name a naive temporary file would get
+    video = make_video().rename(tmp_path / "clip.part.mp4")
+    before = video.read_bytes()
+    captions = tmp_path / "c.json"
+    captions.write_text(json.dumps(DOC))
+    s = Session(video, captions, tmp_path / "clip.mp4")
+    s.start_export(DOC)
+    assert _wait(s)["state"] == "done"
+    s.close()
+    assert video.read_bytes() == before and (tmp_path / "clip.mp4").is_file()
+
+
+def test_cancel_after_the_last_frame_keeps_the_previous_file(session, monkeypatch):
+    import wordcaps.editor as editor
+    session.output.write_bytes(b"previous")
+
+    def burn_then_cancel(src, part, *args, **kwargs):
+        part.write_bytes(b"new")
+        session.cancel_export()
+
+    monkeypatch.setattr(editor, "burn", burn_then_cancel)
+    session.start_export(DOC)
+    assert _wait(session)["state"] == "cancelled"
+    assert session.output.read_bytes() == b"previous"
+
+
+def test_two_tabs_do_not_undo_each_other(session):
+    base = session.state()["base"]
+    other = {"cues": [{"words": [["CHANGED", 0.5, 1.2]]}]}
+    a, b = session.update(DOC, "a")["rev"], session.update(other, "b")["rev"]
+    assert len(session.strips(a, "1")) and len(session.strips(b, "0"))  # each its own draft
+    assert session.state()["doc"]["cues"] == DOC["cues"]  # a draft is not the file
+    saved = session.save(other, base)
+    with pytest.raises(Conflict, match="another tab"):
+        session.save(DOC, base)
+    assert load_document(session.captions).cues[0].text == "CHANGED"
+    assert session.state()["base"] == saved["base"]
+    session.save(DOC, saved["base"])
+    session.captions.write_text(json.dumps(other))  # an editor of another kind
+    assert session.state()["doc"]["cues"] == other["cues"]

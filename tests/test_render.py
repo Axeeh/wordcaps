@@ -187,3 +187,8 @@ def test_boxed_text_is_not_blotted_by_an_outline_of_its_color():
         return int((px[..., :3].max(axis=-1)[px[..., 3] == 255] < 40).sum())
     # black on black must not cover more than the same word with a white fill inside it
     assert dark() < dark(box_text_color="#FFFFFF") * 1.3
+
+
+def test_strips_do_not_miss_a_very_short_caption():
+    r = OverlayRenderer([Cue([Word("A", 0.016, 0.031)])], load_style("reel"), W, H, 60)
+    assert r._state(1 / 60) is not None and list(r.strips(0))

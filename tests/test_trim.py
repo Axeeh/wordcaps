@@ -12,7 +12,6 @@ from wordcaps.trim import (
     plan_cuts,
     retime_title,
     retime_words,
-    silent_words,
     trim_video,
 )
 from wordcaps.video import probe
@@ -38,12 +37,12 @@ def test_no_speech_is_an_error():
 
 
 def test_quiet_captioned_words_are_not_cut():
-    blocks = [(1.0, 2.0), (6.0, 7.0)]
-    words = [Word("loud", 1.2, 1.8), Word("whisper", 3.8, 4.2)]
-    assert silent_words(words, blocks) == [(3.8, 4.2)]
-    plan = plan_cuts(blocks, FPS, 240, protect=silent_words(words, blocks))
+    # the first word fades out below the threshold, the second is all whispered
+    words = [Word("fading", 1.2, 2.6), Word("whisper", 3.8, 4.2)]
+    plan = plan_cuts([(1.0, 1.6), (6.0, 7.0)], FPS, 240,
+                     protect=[(w.start, w.end) for w in words])
     assert len(plan.spans) == 3
-    assert retime_words(words, plan)[1].duration == pytest.approx(0.4, abs=0.001)
+    assert [w.duration for w in retime_words(words, plan)] == pytest.approx([1.4, 0.4], abs=0.001)
 
 
 def test_map_time():
@@ -98,3 +97,33 @@ def test_video_without_audio(make_video, tmp_path):
                     "-c:v", "copy", str(silent)], check=True)
     with pytest.raises(WordcapsError, match="no audio"):
         trim_video(silent, tmp_path / "o.mp4")
+
+
+def test_cut_wav_in_chunks_gives_the_same_sound(tmp_path, monkeypatch):
+    import wordcaps.trim as trim
+    noise = np.random.default_rng(1).integers(-9000, 9000, (48000 * 2, 2), dtype=np.int16)
+    with wave.open(str(tmp_path / "in.wav"), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(noise.tobytes())
+    plan = Plan([(0, 20), (30, 60)], FPS, 60)
+    cut_wav(tmp_path / "in.wav", tmp_path / "whole.wav", plan)
+    monkeypatch.setattr(trim, "CHUNK", 700)
+    cut_wav(tmp_path / "in.wav", tmp_path / "chunks.wav", plan)
+    assert (tmp_path / "whole.wav").read_bytes() == (tmp_path / "chunks.wav").read_bytes()
+
+
+@pytest.mark.parametrize("kind", ["mp4", "mkv"])
+def test_picture_that_starts_after_the_sound(tmp_path, make_video, kind):
+    import subprocess
+    sound = make_video(width=160, height=90, duration=6.0, bursts=((2.3, 2.8), (5.1, 5.7)))
+    late = tmp_path / f"late.{kind}"
+    subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", "2", "-f", "lavfi", "-i",
+                    "testsrc2=s=160x90:r=30:d=4", "-i", str(sound), "-map", "0:v", "-map", "1:a",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(late)],
+                   check=True)
+    assert probe(late).duration == pytest.approx(6.0, abs=0.1)
+    out = tmp_path / "o.mp4"
+    trim_video(late, out, preset="ultrafast")
+    assert len(analyze(extract_wav(out, tmp_path / "o.wav")).blocks) == 2

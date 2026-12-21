@@ -8,6 +8,8 @@ const video = $("video");
 const MIN = 0.04; // shortest word, seconds
 const ZOOM = 110; // timeline pixels per second
 
+const tab = Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join("");
+
 let info, doc, style, presets, envelope;
 let uncovered = [];
 let selected = null; // {c, w}
@@ -49,7 +51,7 @@ async function sendDoc() {
   pushing = true;
   const sent = version;
   try {
-    const res = await api("api/doc", { doc });
+    const res = await api("api/doc", { doc, tab });
     rev = res.rev;
     uncovered = res.uncovered;
     style = res.style;
@@ -72,6 +74,13 @@ const round = (t) => Math.round(t * 1000) / 1000;
 const cueStart = (c) => c.words[0][1];
 const cueEnd = (c) => c.words[c.words.length - 1][2];
 const word = (s = selected) => (s && doc.cues[s.c] ? doc.cues[s.c].words[s.w] : undefined);
+
+// Takes the text still being typed in a field, before something else changes the
+// selection or the document.
+function commitTyping() {
+  const a = document.activeElement;
+  if (a && a.matches("input[type=text], input[type=number], textarea")) a.blur();
+}
 
 // Changes with the same key in quick succession are undone together (sliders, dragging).
 function edit(change, key = null) {
@@ -217,15 +226,17 @@ function splitCue() {
   });
 }
 
+const sameSpeaker = (c) => !doc.cues[c + 1] || (doc.cues[c].speaker || 1) === (doc.cues[c + 1].speaker || 1);
 function joinCue() {
   const s = selected;
   const next = s && doc.cues[s.c + 1];
   if (!next) return;
+  if (!sameSpeaker(s.c)) return say("These two captions belong to different speakers. Give them the same one to join them.");
   edit(() => {
     const cue = doc.cues[s.c];
     const n = cue.words.length;
     if (next.emphasis) cue.emphasis = [...(cue.emphasis || []), ...next.emphasis.map((i) => i + n)];
-    delete cue.lines;
+    if (cue.lines || next.lines) cue.lines = [...(cue.lines || [0]), ...(next.lines || []).map((i) => i + n)];
     cue.words.push(...next.words);
     doc.cues.splice(s.c + 1, 1);
   });
@@ -253,12 +264,17 @@ function neighbor(s, step) {
 // Move a word without crossing its neighbors. Neighbors that touch it follow.
 function setTimes(s, start, end, key) {
   if (!Number.isFinite(start) || !Number.isFinite(end)) return showWord();
+  const w = word(s);
+  const before = neighbor(s, -1), after = neighbor(s, 1);
+  const p = before && word(before), n = after && word(after);
+  // an edge already closer than that to its neighbor may stay where it is
+  const low = Math.min(w[1], p ? p[1] + MIN : 0);
+  const high = Math.max(w[2], n ? n[2] - MIN : info.duration);
+  if (high - low < MIN) {
+    showWord();
+    return say("There is no room to move this word: the ones around it are too close.");
+  }
   edit(() => {
-    const w = word(s);
-    const before = neighbor(s, -1), after = neighbor(s, 1);
-    const p = before && word(before), n = after && word(after);
-    const low = p ? p[1] + MIN : 0;
-    const high = n ? n[2] - MIN : info.duration;
     const touchP = p && Math.abs(p[2] - w[1]) < 0.002, touchN = n && Math.abs(n[1] - w[2]) < 0.002;
     start = round(Math.max(low, Math.min(start, high - MIN)));
     end = round(Math.min(high, Math.max(end, start + MIN)));
@@ -274,16 +290,30 @@ function setStyle(key, value) {
 }
 
 const GROUPING = ["uppercase", "strip_punctuation", "max_words", "max_chars", "max_pause"];
-let restyling = 0;
+let restyling = 0, pendingStyle = null;
 async function restyle(spec, note) {
   const mine = ++restyling;
+  pendingStyle = spec;
+  say("Regrouping the captions…");
   try {
-    const before = JSON.stringify(doc);
-    const res = await api("api/restyle", { doc, style: spec });
-    if (mine !== restyling || JSON.stringify(doc) !== before) return showLook();
-    edit(() => { doc = res.doc; selected = null; }, "restyle");
-    say(note);
+    for (;;) {
+      const at = version, was = doc.style || {};
+      const res = await api("api/restyle", { doc, style: pendingStyle });
+      if (mine !== restyling) return; // a newer choice took over, starting from this one
+      if (version === at) {
+        pendingStyle = null;
+        edit(() => { doc = res.doc; selected = null; });
+        return say(note);
+      }
+      // something was edited while waiting: keep it and group again
+      const now = doc.style || {};
+      for (const k of Object.keys(now)) {
+        if (k !== "extends" && JSON.stringify(now[k]) !== JSON.stringify(was[k])) pendingStyle[k] = now[k];
+      }
+    }
   } catch (e) {
+    if (mine !== restyling) return;
+    pendingStyle = null;
     fail(e);
     showLook();
   }
@@ -294,7 +324,7 @@ function choosePreset(name) {
   if (!preset) return;
   const current = doc.source ? doc.source.options : style;
   const spec = { extends: name };
-  if (GROUPING.some((k) => preset[k] !== current[k])) {
+  if (pendingStyle || GROUPING.some((k) => preset[k] !== current[k])) {
     restyle(spec, `Captions regrouped for ${name}. Undo to go back.`);
   } else {
     edit(() => { doc.style = spec; });
@@ -317,6 +347,7 @@ function drawCues() {
       const dot = document.createElement("span");
       dot.className = "who";
       dot.style.background = speakerColor(cue.speaker);
+      dot.dataset.n = cue.speaker;
       dot.title = `Speaker ${cue.speaker}`;
       time.append(dot);
     }
@@ -391,6 +422,7 @@ function editInPlace(button) {
     else drawCues();
   };
   input.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey) return; // Ctrl+S saves from here too
     e.stopPropagation();
     if (e.key === "Enter" || e.key === "Escape") {
       e.preventDefault();
@@ -404,9 +436,25 @@ function editInPlace(button) {
   input.select();
 }
 
+// Taking the typed text redraws the list under the mouse, so the browser loses track
+// of the button being clicked. Remember its word, wherever it ends up.
+let pressed = null;
+$("cues").addEventListener("pointerdown", (e) => {
+  pressed = null;
+  if (e.target.matches("input")) return;
+  const b = e.target.closest(".word");
+  const target = b && word({ c: +b.dataset.c, w: +b.dataset.w });
+  commitTyping();
+  doc.cues.forEach((cue, c) => {
+    const w = cue.words.indexOf(target);
+    if (w >= 0) pressed = { c, w };
+  });
+});
 $("cues").addEventListener("click", (e) => {
   const b = e.target.closest(".word");
   if (b) select({ c: +b.dataset.c, w: +b.dataset.w });
+  else if (pressed && !e.target.matches("input")) select(pressed);
+  pressed = null;
 });
 $("cues").addEventListener("dblclick", (e) => {
   const b = e.target.closest(".word");
@@ -459,8 +507,25 @@ function showWord() {
   speakers.value = n;
   $("split").disabled = $("line").disabled = selected.w === 0;
   $("line").textContent = (cue.lines || []).slice(1).includes(selected.w) ? "Remove new line" : "Start new line";
-  $("join").disabled = !doc.cues[selected.c + 1];
+  $("join").disabled = !doc.cues[selected.c + 1] || !sameSpeaker(selected.c);
+  $("join").title = sameSpeaker(selected.c) ? "J" : "The next caption belongs to another speaker";
+  showSpeakerColor(n);
 }
+
+function showSpeakerColor(n) {
+  if (!style) return;
+  $("w-speaker-label").textContent = `Color of speaker ${n}`;
+  put("w-speaker-color", speakerColor(n).toLowerCase());
+}
+$("w-speaker-color").addEventListener("input", (e) => {
+  const n = doc.cues[selected.c].speaker || 1;
+  if (n === 1) return setStyle("highlight", e.target.value);
+  // speakers past the end of the list take turns: give them their own place
+  const colors = Array.from({ length: Math.max(n - 1, style.speaker_colors.length) }, (_, i) => speakerColor(i + 2));
+  colors[n - 2] = e.target.value;
+  style = { ...style, speaker_colors: colors };
+  setStyle("speaker_colors", colors);
+});
 
 $("word-form").addEventListener("submit", (e) => { e.preventDefault(); document.activeElement.blur(); });
 $("w-text").addEventListener("change", (e) => { if (word()) retype(selected, e.target.value); });
@@ -498,6 +563,8 @@ function editTitle() {
 for (const id of ["t-text", "t-start", "t-end"]) $(id).addEventListener("input", editTitle);
 
 function showLook() {
+  if (word()) showSpeakerColor(doc.cues[selected.c].speaker || 1);
+  for (const dot of $("cues").querySelectorAll(".who")) dot.style.background = speakerColor(+dot.dataset.n);
   const base = (doc.style && doc.style.extends) || "reel";
   const select = $("s-preset");
   if (![...select.options].some((o) => o.value === base)) select.add(new Option(base, base));
@@ -522,7 +589,7 @@ $("s-words").addEventListener("input", (e) => { $("s-words-out").value = e.targe
 $("s-words").addEventListener("change", (e) => {
   const n = +e.target.value;
   // more words need more room, or the character limit would win
-  restyle({ extends: "reel", ...doc.style, max_words: n, max_chars: Math.max(style.max_chars, n * 7) },
+  restyle({ extends: "reel", ...(pendingStyle || doc.style), max_words: n, max_chars: Math.max(style.max_chars, n * 7) },
     `Captions regrouped, up to ${n} ${n === 1 ? "word" : "words"} each. Undo to go back.`);
 });
 
@@ -553,6 +620,7 @@ function strips(which) {
   }).catch((e) => {
     pictures.delete(key);
     if (e.status !== 409) fail(e);
+    else push(); // the server let go of this tab's captions: send them again
   }).finally(() => { fetching--; });
   return null;
 }
@@ -788,6 +856,7 @@ canvas.addEventListener("pointermove", (e) => {
 let drags = 0;
 canvas.addEventListener("pointerdown", (e) => {
   if (e.button) return;
+  commitTyping();
   const h = hit(e);
   canvas.setPointerCapture(e.pointerId);
   drag = { x: e.clientX, view, id: ++drags, ...h };
@@ -831,30 +900,38 @@ function showStatus() {
 }
 
 let names = {};
+let base = null; // the version of the file these changes start from, null to overwrite it
+function saveFailed(e) {
+  if (e.status === 409) base = null;
+  fail(e);
+}
+function saved(res, text) {
+  base = res.base;
+  savedText = text;
+  fail(null);
+  message = "";
+  showStatus();
+}
 async function save() {
-  if (document.activeElement) document.activeElement.blur(); // take the field being typed in
+  commitTyping();
   const text = JSON.stringify(doc);
   try {
-    await api("api/save", { doc });
-    savedText = text;
-    fail(null);
-    message = "";
-    showStatus();
-  } catch (e) { fail(e); }
+    saved(await api("api/save", { doc, base }), text);
+  } catch (e) { saveFailed(e); }
 }
 
 let exporting = false;
 async function exportVideo() {
   if (exporting) { api("api/cancel", {}).catch(fail); return; }
-  if (document.activeElement) document.activeElement.blur();
+  commitTyping();
   const text = JSON.stringify(doc);
-  try {
-    await api("api/export", { doc });
-  } catch (e) { return fail(e); }
-  fail(null);
-  savedText = text;
-  showStatus();
   exporting = true;
+  try {
+    saved(await api("api/export", { doc, base }), text);
+  } catch (e) {
+    exporting = false;
+    return saveFailed(e);
+  }
   video.pause();
   let s;
   do {
@@ -872,7 +949,11 @@ $("undo").addEventListener("click", undo);
 $("redo").addEventListener("click", redo);
 $("save").addEventListener("click", save);
 $("export").addEventListener("click", exportVideo);
-addEventListener("beforeunload", (e) => { if (doc && isDirty()) e.preventDefault(); });
+addEventListener("beforeunload", (e) => {
+  if (!doc) return;
+  commitTyping();
+  if (isDirty()) e.preventDefault();
+});
 
 addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
@@ -900,7 +981,8 @@ async function start() {
   presets = s.presets;
   envelope = s.envelope;
   names = s;
-  savedText = JSON.stringify(doc);
+  savedText = s.unsaved ? "" : JSON.stringify(doc);
+  base = s.base;
   document.title = `${info.name}, wordcaps editor`;
   $("file").textContent = info.name;
   $("file").title = info.name;

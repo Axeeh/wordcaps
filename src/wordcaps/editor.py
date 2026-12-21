@@ -9,12 +9,15 @@ only and refuses requests made by other websites.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import re
 import tempfile
 import threading
+import uuid
 import webbrowser
+from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import asdict
 from functools import cached_property
@@ -52,6 +55,7 @@ from .video import burn, probe
 
 PREVIEW_WIDTH = 640
 MAX_BODY = 64 * 1024 * 1024
+MAX_DRAFTS = 12  # browser tabs whose captions are kept ready to draw
 PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -62,11 +66,16 @@ VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4",
 
 
 class Conflict(WordcapsError):
-    """The page asked about a version of the captions that is not the current one."""
+    """The page works on a version of the captions that is not the current one."""
 
 
 class _Cancelled(Exception):
     pass
+
+
+def _unused_name(target: Path) -> Path:
+    """A temporary file next to ``target`` that cannot be anybody else's."""
+    return target.with_name(f".wordcaps-{uuid.uuid4().hex}{target.suffix}")
 
 
 def style_to_json(style: Style) -> dict:
@@ -78,7 +87,11 @@ def style_to_json(style: Style) -> dict:
 
 
 class Session:
-    """One video, its captions and at most one export at a time."""
+    """One video, its captions and at most one export at a time.
+
+    Each open tab has its own draft. Saving needs the version of the file the tab
+    started from, so two tabs cannot silently undo each other's work.
+    """
 
     def __init__(self, video: str | Path, captions: str | Path, output: str | Path | None = None,
                  *, style: dict | None = None, threshold: float | None = -32.0):
@@ -97,13 +110,18 @@ class Session:
         self._cancel = threading.Event()
         self._export_thread: threading.Thread | None = None
 
+        self._drafts: OrderedDict[str, tuple[int, OverlayRenderer]] = OrderedDict()
+        self.base = self._file_version()
         doc = load_document(self.captions)
         doc.source = load_source(self.captions)
+        on_disk = document_to_dict(doc)
         if style is not None:
             doc.style = style
         if not doc.cues:  # loose words: make captions of them
             doc.cues, doc.source = regroup(doc.words, None, style_from_captions(doc.style))
-        self.update(document_to_dict(doc))
+        self.data = document_to_dict(doc)
+        self.unsaved = self.data != on_disk
+        self._parse(self.data)
 
     def close(self) -> None:
         self._cancel.set()
@@ -127,13 +145,22 @@ class Session:
         i = self.info
         return OverlayRenderer(doc.cues, style, i.width, i.height, float(i.fps), doc.title)
 
-    def update(self, data) -> dict:
+    def _file_version(self) -> str:
+        try:
+            return hashlib.sha256(self.captions.read_bytes()).hexdigest()
+        except OSError:
+            return ""
+
+    def update(self, data, tab: str = "") -> dict:
         doc, style = self._parse(data)
         renderer = self._renderer(doc, style)
         with self._lock:
             self.rev += 1
-            self.data, self.renderer = data, renderer
             rev = self.rev
+            self._drafts[tab] = (rev, renderer)
+            self._drafts.move_to_end(tab)
+            while len(self._drafts) > MAX_DRAFTS:
+                self._drafts.popitem(last=False)
         uncovered = check_coverage(self.analysis.blocks, doc.cues).uncovered \
             if self.analysis else []
         return {"rev": rev, "style": style_to_json(style), "uncovered": uncovered}
@@ -148,11 +175,21 @@ class Session:
         doc.style = style_spec
         return {"doc": document_to_dict(doc)}
 
-    def save(self, data) -> dict:
+    def save(self, data, base: str | None = None) -> dict:
+        """``base`` is the version of the file the changes were made on, None to
+        overwrite whatever is there."""
+        with self._lock:
+            return self._save(data, base)
+
+    def _save(self, data, base: str | None) -> dict:
         doc, _ = self._parse(data)
         if not doc.cues:
             raise WordcapsError("there are no captions left to save. Undo, or add a word.")
-        part = self.captions.with_name(self.captions.name + ".part")
+        if base is not None and base != self._file_version():
+            raise Conflict(f"{self.captions.name} was changed in another tab or program after "
+                           "you opened it. Save again to replace it with what you see here, or "
+                           "reload the page to get the other version.")
+        part = _unused_name(self.captions)
         try:
             save_captions(part, doc.cues, doc.language, doc.source, title=doc.title,
                           style=doc.style)
@@ -161,7 +198,8 @@ class Session:
             with suppress(OSError):
                 part.unlink()
             raise WordcapsError(f"cannot write {self.captions}: {e.strerror or e}") from e
-        return {"path": str(self.captions)}
+        self.data, self.base, self.unsaved = data, self._file_version(), False
+        return {"path": str(self.captions), "base": self.base}
 
     # ------------------------------------------------------------ pictures
 
@@ -169,14 +207,14 @@ class Session:
     def analysis(self) -> Analysis | None:
         if not self.info.has_audio:
             return None
-        wav = extract_wav(self.video, Path(self._tmp.name) / "audio.wav")
+        wav = extract_wav(self.video, Path(self._tmp.name) / "audio.wav", align=True)
         return analyze(wav, threshold=self.threshold)
 
     def strips(self, rev: int, which: str) -> list[dict]:
         with self._lock:
-            if rev != self.rev:
-                raise Conflict("the captions changed in the meantime")
-            r = self.renderer
+            r = next((r for n, r in self._drafts.values() if n == rev), None)
+        if r is None:
+            raise Conflict("the captions changed in the meantime")
         try:
             index = None if which == "title" else int(which)
         except ValueError as e:
@@ -213,9 +251,19 @@ class Session:
     def state(self) -> dict:
         i, a = self.info, self.analysis
         with self._lock:
-            data = self.data
+            version = self._file_version()
+            if version and version != self.base:  # changed by another program: take that one
+                doc = load_document(self.captions)
+                doc.source = load_source(self.captions)
+                if not doc.cues:
+                    doc.cues, doc.source = regroup(doc.words, None,
+                                                   style_from_captions(doc.style))
+                self.data, self.base, self.unsaved = document_to_dict(doc), version, False
+            data, base, unsaved = self.data, self.base, self.unsaved
         return {
             "doc": data,
+            "base": base,
+            "unsaved": unsaved,
             "video": {"name": self.video.name, "width": i.width, "height": i.height,
                       "fps": float(i.fps), "duration": i.duration},
             "captions": self.captions.name,
@@ -230,27 +278,28 @@ class Session:
 
     # ------------------------------------------------------------ export
 
-    def start_export(self, data) -> dict:
+    def start_export(self, data, base: str | None = None) -> dict:
         doc, style = self._parse(data)
         with self._lock:
             if self.export_state["state"] == "running":
                 raise WordcapsError("an export is already running")
-            self.save(data)
+            saved = self._save(data, base)
             self._cancel.clear()
             self.export_state = {"state": "running", "progress": 0}
             renderer = self._renderer(doc, style)
             self._export_thread = threading.Thread(target=self._export, args=(renderer,),
                                                    daemon=True)
             self._export_thread.start()
-        return self.export_state
+        return saved
 
     def cancel_export(self) -> dict:
-        self._cancel.set()
-        return self.export_state
+        with self._lock:
+            self._cancel.set()
+            return self.export_state
 
     def _export(self, renderer: OverlayRenderer) -> None:
         # the previous export stays in place until the new one is complete
-        part = self.output.with_name(f"{self.output.stem}.part{self.output.suffix or '.mp4'}")
+        part = _unused_name(self.output)
 
         def progress(done: float) -> None:
             if self._cancel.is_set():
@@ -259,8 +308,11 @@ class Session:
 
         try:
             burn(self.video, part, renderer, self.info, progress=progress)
-            part.replace(self.output)
-            self.export_state = {"state": "done", "progress": 1, "path": str(self.output)}
+            with self._lock:  # a cancel that got here first still counts
+                if self._cancel.is_set():
+                    raise _Cancelled
+                part.replace(self.output)
+                self.export_state = {"state": "done", "progress": 1, "path": str(self.output)}
         except _Cancelled:
             self.export_state = {"state": "cancelled", "progress": 0}
         except Exception as e:  # a thread has nobody else to tell
@@ -396,13 +448,13 @@ class _Handler(BaseHTTPRequestHandler):
         session = self.server.session
         doc = body.get("doc")
         if path == "/api/doc":
-            self._json(session.update(doc))
+            self._json(session.update(doc, str(body.get("tab", ""))))
         elif path == "/api/restyle":
             self._json(session.restyle(doc, body.get("style")))
         elif path == "/api/save":
-            self._json(session.save(doc))
+            self._json(session.save(doc, body.get("base")))
         elif path == "/api/export":
-            self._json(session.start_export(doc))
+            self._json(session.start_export(doc, body.get("base")))
         elif path == "/api/cancel":
             self._json(session.cancel_export())
         else:

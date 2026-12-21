@@ -62,6 +62,11 @@ def probe(path: str | Path) -> VideoInfo:
     duration = float(video.get("duration") or data.get("format", {}).get("duration") or 0)
     if duration <= 0:
         raise WordcapsError(f"cannot tell the duration of {path}")
+    if video.get("duration"):  # the length of the picture alone: add a late start
+        origin = float(data.get("format", {}).get("start_time") or 0)
+        late = float(video.get("start_time") or 0) - origin
+        if late * fps >= 1:
+            duration += late
     has_audio = any(s.get("codec_type") == "audio" for s in streams)
     return VideoInfo(w, h, fps, duration, has_audio)
 
