@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -65,7 +66,15 @@ def probe(path: str | Path) -> VideoInfo:
     return VideoInfo(w, h, fps, duration, has_audio)
 
 
-def _pipe_frames(cmd: list[str], renderer: OverlayRenderer, count: int, label: str) -> None:
+def _print_progress(label: str) -> Callable[[float], None]:
+    def show(done: float) -> None:
+        print(f"\r{label} {int(done * 100):3d}%", end="" if done < 1 else "\n",
+              file=sys.stderr, flush=True)
+    return show
+
+
+def _pipe_frames(cmd: list[str], renderer: OverlayRenderer, count: int,
+                 progress: Callable[[float], None]) -> None:
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err)
         assert proc.stdin is not None
@@ -76,13 +85,15 @@ def _pipe_frames(cmd: list[str], renderer: OverlayRenderer, count: int, label: s
                 now = time.monotonic()
                 if now - last > 0.5 or n == count - 1:
                     last = now
-                    print(f"\r{label} {(n + 1) * 100 // count:3d}%", end="", file=sys.stderr,
-                          flush=True)
+                    progress((n + 1) / count)
             proc.stdin.close()
         except OSError:  # ffmpeg quit early: broken pipe, or EINVAL on Windows
             pass
+        except BaseException:  # interrupted, or the renderer failed: no orphan process
+            proc.kill()
+            proc.wait()
+            raise
         code = proc.wait()
-        print(file=sys.stderr)
         if code != 0:
             err.seek(0)
             raise WordcapsError(f"ffmpeg failed:\n{err.read().decode(errors='replace')[-3000:]}")
@@ -94,14 +105,15 @@ def _raw_input(info: VideoInfo) -> list[str]:
 
 
 def burn(src: str | Path, dst: str | Path, renderer: OverlayRenderer, info: VideoInfo,
-         *, crf: int = 18, preset: str = "medium") -> None:
+         *, crf: int = 18, preset: str = "medium",
+         progress: Callable[[float], None] | None = None) -> None:
     """Composite the captions over ``src`` and encode H.264 + AAC."""
     cmd = [require_tool("ffmpeg"), "-v", "error", "-y", "-i", str(src), *_raw_input(info),
            "-filter_complex", "[0:v][1:v]overlay=0:0:eof_action=pass:format=auto[v]",
            "-map", "[v]", "-map", "0:a?",
            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst)]
-    _pipe_frames(cmd, renderer, info.frame_count, "burning")
+    _pipe_frames(cmd, renderer, info.frame_count, progress or _print_progress("burning"))
 
 
 def export_overlay(dst: str | Path, renderer: OverlayRenderer, info: VideoInfo) -> None:
@@ -109,7 +121,7 @@ def export_overlay(dst: str | Path, renderer: OverlayRenderer, info: VideoInfo) 
     cmd = [require_tool("ffmpeg"), "-v", "error", "-y", *_raw_input(info),
            "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
            "-vendor", "apl0", str(dst)]
-    _pipe_frames(cmd, renderer, info.frame_count, "overlay")
+    _pipe_frames(cmd, renderer, info.frame_count, _print_progress("overlay"))
 
 
 def grab_frame(src: str | Path, t: float) -> Image.Image:

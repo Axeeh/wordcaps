@@ -48,7 +48,7 @@ def test_every_command_has_help():
     parser = build_parser()
     sub = next(a for a in parser._actions if a.dest == "command")
     assert set(sub.choices) == {"burn", "transcribe", "restyle", "preview", "export", "verify",
-                                "sheet", "styles", "models", "doctor"}
+                                "sheet", "styles", "models", "doctor", "edit", "trim"}
 
 
 HEARD = [Word("Hi,", 0.2, 0.5), Word("everyone.", 0.6, 1.0), Word("Today", 1.1, 1.4),
@@ -146,3 +146,69 @@ def test_restyle_chain_with_very_precise_times(tmp_path):
     assert main(["restyle", str(src), "-o", str(reel)]) == 0
     assert main(["restyle", str(reel), "--style", "landscape", "-o", str(wide)]) == 0
     assert load_source(wide).words == [Word("Go.", 0, 0.1), Word("Home.", 0.4, 0.7)]
+
+
+def _captions(path, **extra):
+    path.write_text(json.dumps({"cues": [{"words": [["HI", 0.5, 0.8], ["THERE", 0.8, 1.2]]}],
+                                **extra}), encoding="utf-8")
+    return path
+
+
+def test_the_style_saved_in_the_captions_file_is_used(tmp_path, capsys):
+    p = _captions(tmp_path / "c.json", style={"extends": "box", "highlight": "#112233"})
+    assert main(["export", str(p), "-f", "ass"]) == 0
+    assert "&H332211&" in capsys.readouterr().out
+    # --set goes on top, --style replaces it
+    assert main(["export", str(p), "-f", "ass", "--set", "highlight=#445566"]) == 0
+    assert "&H665544&" in capsys.readouterr().out
+    assert main(["export", str(p), "-f", "ass", "--style", "reel"]) == 0
+    assert "&H00DDFF&" in capsys.readouterr().out
+
+
+def test_restyle_remembers_the_style_and_keeps_title_emphasis_and_speaker(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({
+        "title": {"text": "WAIT", "start": 0, "end": 2},
+        "cues": [{"words": [["HI", 0, 0.4], ["YOU", 0.4, 0.8]], "emphasis": [1]},
+                 {"words": [["HELLO", 0.8, 1.2]], "speaker": 2}]}))
+    out = tmp_path / "o.json"
+    assert main(["restyle", str(p), "--style", "landscape", "-o", str(out)]) == 0
+    data = json.loads(out.read_text())
+    assert data["style"] == {"extends": "landscape"}
+    assert data["title"]["text"] == "WAIT"
+    assert [c.get("speaker", 1) for c in data["cues"]] == [1, 2]
+    assert data["cues"][0]["emphasis"] == [1]
+
+
+def test_burn_with_a_title(make_video, tmp_path):
+    video = make_video(duration=1.5, bursts=((0.5, 1.2),))
+    p = _captions(tmp_path / "c.json")
+    out = tmp_path / "o.mp4"
+    assert main(["burn", str(video), "--captions", str(p), "--title", "WAIT *HERE*",
+                 "--title-time", "0.4", "-o", str(out), "--preset", "ultrafast"]) == 0
+    from wordcaps.video import grab_frame
+    top = (0, 30, 180, 90)
+    with_title = grab_frame(out, 0.1).crop(top)
+    plain = grab_frame(video, 0.1).crop(top)
+    assert max(abs(a - b) for a, b in zip(with_title.tobytes(), plain.tobytes(),
+                                          strict=True)) > 100
+
+
+def test_trim_moves_the_captions_along(make_video, tmp_path):
+    from wordcaps.video import probe
+    video = make_video(duration=4.0, bursts=((0.5, 1.2), (2.8, 3.5)))
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"cues": [{"words": [["HI", 0.5, 1.2]]},
+                                      {"words": [["AGAIN", 2.8, 3.5]]}]}))
+    out = tmp_path / "short.mp4"
+    assert main(["trim", str(video), "--captions", str(p), "-o", str(out),
+                 "--preset", "ultrafast"]) == 0
+    assert probe(out).duration < 2.3
+    # the independent check: the speech left in the new video is under the captions
+    assert main(["verify", str(out), str(tmp_path / "short.json")]) == 0
+
+
+def test_trim_never_overwrites_its_input(make_video, capsys):
+    video = make_video(duration=1.0, bursts=((0.2, 0.8),))
+    assert main(["trim", str(video), "-o", str(video)]) == 2
+    assert "overwrite" in capsys.readouterr().err

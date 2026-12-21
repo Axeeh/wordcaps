@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `wordcaps edit`: fix words, timing and look in the browser, with a preview
+  drawn by the same code that burns the captions in, then save or export. It
+  runs on your computer only and needs nothing else installed.
+- `wordcaps trim`: cut the silences out of a video. `--captions` moves an
+  existing captions file onto the new times.
+- `--title` and `--title-time` on `burn`: a big title over the opening, with
+  `*highlighted*` words.
+- Color emoji in captions and titles.
+- Emphasis on a single word, and a highlight color per speaker
+  (`speaker_colors`). Both are chosen in the editor or in the captions file.
+- Two styles, `karaoke` and `neon`, and the options behind them:
+  `highlight_mode = "fill"`, `enter = "rise"` and `glow`.
+
+### Changed
+
+- The captions file remembers the style it was made with, and the other commands
+  use it when `--style` is left out.
+- Style options with a value of the wrong type give a clear error.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

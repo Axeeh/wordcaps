@@ -1,0 +1,16 @@
+# Each word fills with color while it is said and stays filled, as in karaoke.
+description = "Vertical: words fill with color as they are said"
+font = "montserrat-black"
+size = 0.058
+uppercase = true
+color = "#FFFFFF"
+highlight = "#FF7A1A"
+highlight_mode = "fill"
+stroke = 0.14
+baseline = 0.70
+line_spacing = 1.25
+max_width = 0.80
+max_words = 4
+max_chars = 24
+enter = "rise"
+fade_in = 0.16
