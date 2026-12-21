@@ -312,7 +312,9 @@ class OverlayRenderer:
                     draw_text(glow, (cx, y), word, font, fill=hl_fill,
                               stroke=max(1, round(0.04 * size)), stroke_fill=hl_fill,
                               emoji_font=st.emoji_font, paint_emoji=False)
-                draw_text(text, (cx, y), word, font, fill=fill, stroke=stroke,
+                # an outline in the color of the text would only blot it on the box
+                blot = ws.boxed and st.box_text_color == st.stroke_color
+                draw_text(text, (cx, y), word, font, fill=fill, stroke=0 if blot else stroke,
                           stroke_fill=stroke_fill, emoji_font=st.emoji_font)
                 if ws.fill and not ws.boxed:
                     filled = blank()

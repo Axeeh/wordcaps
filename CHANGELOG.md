@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
   use it when `--style` is left out.
 - Style options with a value of the wrong type give a clear error.
 
+### Fixed
+
+- Emphasized words were an unreadable black shape in the styles whose boxed text
+  and outline are both black, `reel` included.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

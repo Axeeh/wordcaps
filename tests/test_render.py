@@ -178,3 +178,12 @@ def test_split_runs():
     assert split_runs(family + "\U0001F1EE\U0001F1F9") == [
         (family, True), ("\U0001F1EE\U0001F1F9", True)]
     assert split_runs("5 * 3 #1") == [("5 * 3 #1", False)]
+
+
+def test_boxed_text_is_not_blotted_by_an_outline_of_its_color():
+    def dark(**style):
+        st = load_style("reel", {"emphasis": ["WOW"], "enter": "none", "shadow": False, **style})
+        px = pixels(OverlayRenderer(cues(), st, W, H, 30).frame_image(2.45))
+        return int((px[..., :3].max(axis=-1)[px[..., 3] == 255] < 40).sum())
+    # black on black must not cover more than the same word with a white fill inside it
+    assert dark() < dark(box_text_color="#FFFFFF") * 1.3
