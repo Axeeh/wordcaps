@@ -73,9 +73,9 @@ class _Cancelled(Exception):
     pass
 
 
-def _unused_name(target: Path) -> Path:
+def _unused_name(target: Path, suffix: str) -> Path:
     """A temporary file next to ``target`` that cannot be anybody else's."""
-    return target.with_name(f".wordcaps-{uuid.uuid4().hex}{target.suffix}")
+    return target.with_name(f".wordcaps-{uuid.uuid4().hex}{suffix}")
 
 
 def style_to_json(style: Style) -> dict:
@@ -189,7 +189,7 @@ class Session:
             raise Conflict(f"{self.captions.name} was changed in another tab or program after "
                            "you opened it. Save again to replace it with what you see here, or "
                            "reload the page to get the other version.")
-        part = _unused_name(self.captions)
+        part = _unused_name(self.captions, ".json")
         try:
             save_captions(part, doc.cues, doc.language, doc.source, title=doc.title,
                           style=doc.style)
@@ -299,7 +299,7 @@ class Session:
 
     def _export(self, renderer: OverlayRenderer) -> None:
         # the previous export stays in place until the new one is complete
-        part = _unused_name(self.output)
+        part = _unused_name(self.output, self.output.suffix or ".mp4")
 
         def progress(done: float) -> None:
             if self._cancel.is_set():

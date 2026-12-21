@@ -220,3 +220,6 @@ def test_srt_does_not_need_the_saved_style(tmp_path, capsys):
     assert "HI THERE" in capsys.readouterr().out
     assert main(["export", str(p), "-f", "ass"]) == 2
     assert "gone.toml" in capsys.readouterr().err
+    p.write_text(json.dumps({"style": {"extends": "gone.toml"}, "words": [["Hi", 0, 1]]}))
+    assert main(["export", str(p), "-f", "vtt"]) == 0
+    assert "HI" in capsys.readouterr().out

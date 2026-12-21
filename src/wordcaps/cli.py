@@ -258,8 +258,13 @@ def cmd_export(args) -> int:
     if fmt in ("srt", "vtt") and args.style is None and not args.set:
         # plain text: a saved style that cannot be found from here does not matter
         doc = load_document(args.captions)
-        if doc.words and not doc.cues:
-            doc, _ = _open_captions(args)
+        if not doc.cues:
+            try:
+                style = _style(args, doc)
+            except WordcapsError as e:
+                log(f"note: {e}. Captions grouped as in the default style.")
+                style = load_style()
+            doc.cues = _group(doc.words, style)
     else:
         doc, style = _open_captions(args)
     cues = doc.cues

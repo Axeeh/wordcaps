@@ -197,3 +197,13 @@ def test_two_tabs_do_not_undo_each_other(session):
     session.save(DOC, saved["base"])
     session.captions.write_text(json.dumps(other))  # an editor of another kind
     assert session.state()["doc"]["cues"] == other["cues"]
+
+
+def test_export_without_an_extension(make_video, tmp_path):
+    captions = tmp_path / "c.json"
+    captions.write_text(json.dumps(DOC))
+    s = Session(make_video(), captions, tmp_path / "export")
+    s.start_export(DOC)
+    assert _wait(s)["state"] == "done", s.export_state
+    s.close()
+    assert (tmp_path / "export").is_file()

@@ -175,7 +175,11 @@ def trim_video(
         full = extract_wav(src, Path(tmp) / "full.wav", sample_rate=AUDIO_RATE, channels=2,
                            align=True)
         blocks = analyze(extract_wav(full, Path(tmp) / "mono.wav"), threshold=threshold).blocks
-        plan = plan_cuts(blocks, fps, info.frame_count, min_silence=min_silence, lead=lead,
+        # speech that goes on after the picture ends is kept, over the last image
+        frames, extra = info.frame_count, 0
+        if blocks and blocks[-1][1] > float(frames / fps) + 0.1:
+            extra = math.ceil((blocks[-1][1] + tail) * fps) - frames
+        plan = plan_cuts(blocks, fps, frames + extra, min_silence=min_silence, lead=lead,
                          tail=tail, protect=[(w.start, w.end) for w in words or []])
         if len(plan.spans) > MAX_CUTS:
             raise WordcapsError(f"{len(plan.spans)} cuts are too many for one go. Raise "
@@ -191,7 +195,8 @@ def trim_video(
         run_ffmpeg([
             "-i", str(src), "-i", str(sound),
             "-filter_complex",
-            f"[0:v:0]fps={rate}:start_time=0,select='{keep}',setpts=N/({rate})/TB[v]",
+            f"[0:v:0]fps={rate}:start_time=0,"
+            f"tpad=stop_mode=clone:stop={extra},select='{keep}',setpts=N/({rate})/TB[v]",
             "-map", "[v]", "-map", "1:a", "-r", rate,
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst),

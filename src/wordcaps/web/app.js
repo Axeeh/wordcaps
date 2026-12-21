@@ -36,7 +36,12 @@ async function api(path, body) {
   return data;
 }
 
-function fail(error) {
+// A refused save stays on screen until a save goes through: other news must not
+// hide it, because the next save would overwrite the file.
+let errorFrom = null;
+function fail(error, from = "page") {
+  if (errorFrom === "save" && from !== "save") return;
+  errorFrom = error ? from : null;
   $("error").textContent = error ? error.message : "";
   $("error").hidden = !error;
 }
@@ -70,7 +75,7 @@ let version = 0, synced = -1; // the document here, and the one the server is dr
 // ---------------------------------------------------------------- editing
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
-const round = (t) => Math.round(t * 1000) / 1000;
+const round = (t) => Math.round(t * 10000) / 10000; // as precise as the file
 const cueStart = (c) => c.words[0][1];
 const cueEnd = (c) => c.words[c.words.length - 1][2];
 const word = (s = selected) => (s && doc.cues[s.c] ? doc.cues[s.c].words[s.w] : undefined);
@@ -286,36 +291,47 @@ function setTimes(s, start, end, key) {
 }
 
 function setStyle(key, value) {
+  if (pendingStyle) pendingStyle[key] = value; // the regrouping on its way keeps it too
   edit(() => { doc.style = { extends: "reel", ...doc.style, [key]: value }; }, "style-" + key);
 }
 
 const GROUPING = ["uppercase", "strip_punctuation", "max_words", "max_chars", "max_pause"];
-let restyling = 0, pendingStyle = null;
-async function restyle(spec, note) {
+let restyling = 0, pendingStyle = null, regrouping = null;
+function restyle(spec, note) {
+  regrouping = regroup(spec, note);
+}
+// Waits for the captions to match the chosen style. False if that failed.
+async function settled() {
+  let ok = true;
+  while (regrouping) {
+    const current = regrouping;
+    ok = await current;
+    if (regrouping === current) regrouping = null;
+  }
+  return ok;
+}
+async function regroup(spec, note) {
   const mine = ++restyling;
   pendingStyle = spec;
   say("Regrouping the captions…");
   try {
     for (;;) {
-      const at = version, was = doc.style || {};
+      const at = version;
       const res = await api("api/restyle", { doc, style: pendingStyle });
-      if (mine !== restyling) return; // a newer choice took over, starting from this one
+      if (mine !== restyling) return true; // a newer choice took over, starting from this one
       if (version === at) {
         pendingStyle = null;
         edit(() => { doc = res.doc; selected = null; });
-        return say(note);
-      }
-      // something was edited while waiting: keep it and group again
-      const now = doc.style || {};
-      for (const k of Object.keys(now)) {
-        if (k !== "extends" && JSON.stringify(now[k]) !== JSON.stringify(was[k])) pendingStyle[k] = now[k];
-      }
+        say(note);
+        return true;
+      } // otherwise something was edited while waiting: group again with it
     }
   } catch (e) {
-    if (mine !== restyling) return;
+    if (mine !== restyling) return true;
     pendingStyle = null;
     fail(e);
     showLook();
+    return false;
   }
 }
 
@@ -904,17 +920,18 @@ let names = {};
 let base = null; // the version of the file these changes start from, null to overwrite it
 function saveFailed(e) {
   if (e.status === 409) base = null;
-  fail(e);
+  fail(e, "save");
 }
 function saved(res, text) {
   base = res.base;
   savedText = text;
-  fail(null);
+  fail(null, "save");
   message = "";
   showStatus();
 }
 async function save() {
   commitTyping();
+  if (!(await settled())) return;
   const text = JSON.stringify(doc);
   try {
     saved(await api("api/save", { doc, base }), text);
@@ -925,8 +942,9 @@ let exporting = false;
 async function exportVideo() {
   if (exporting) { api("api/cancel", {}).catch(fail); return; }
   commitTyping();
-  const text = JSON.stringify(doc);
   exporting = true;
+  if (!(await settled())) { exporting = false; return; }
+  const text = JSON.stringify(doc);
   try {
     saved(await api("api/export", { doc, base }), text);
   } catch (e) {
@@ -944,7 +962,7 @@ async function exportVideo() {
   $("export").textContent = "Export video";
   if (s.state === "done") say(`Exported to ${s.path}`);
   else if (s.state === "cancelled") say("Export cancelled");
-  else fail(new Error(`The export failed. ${s.error}`));
+  else fail(new Error(`The export failed. ${s.error}`), "save");
 }
 $("undo").addEventListener("click", undo);
 $("redo").addEventListener("click", redo);
@@ -953,7 +971,7 @@ $("export").addEventListener("click", exportVideo);
 addEventListener("beforeunload", (e) => {
   if (!doc) return;
   commitTyping();
-  if (isDirty()) e.preventDefault();
+  if (isDirty() || pendingStyle) e.preventDefault();
 });
 
 addEventListener("keydown", (e) => {

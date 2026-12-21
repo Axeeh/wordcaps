@@ -127,3 +127,17 @@ def test_picture_that_starts_after_the_sound(tmp_path, make_video, kind):
     out = tmp_path / "o.mp4"
     trim_video(late, out, preset="ultrafast")
     assert len(analyze(extract_wav(out, tmp_path / "o.wav")).blocks) == 2
+
+
+def test_speech_after_the_picture_ends(tmp_path, make_video):
+    import subprocess
+    sound = make_video(width=160, height=90, duration=6.0, bursts=((0.5, 1.1), (5.3, 5.8)))
+    short = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", "2", "-f", "lavfi", "-i",
+                    "testsrc2=s=160x90:r=30:d=3", "-i", str(sound), "-map", "0:v", "-map", "1:a",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(short)],
+                   check=True)
+    out = tmp_path / "o.mp4"
+    plan = trim_video(short, out, preset="ultrafast")
+    assert probe(out).frame_count == plan.kept_frames
+    assert len(analyze(extract_wav(out, tmp_path / "o.wav")).blocks) == 2
