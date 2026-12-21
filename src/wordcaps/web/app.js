@@ -436,25 +436,26 @@ function editInPlace(button) {
   input.select();
 }
 
-// Taking the typed text redraws the list under the mouse, so the browser loses track
-// of the button being clicked. Remember its word, wherever it ends up.
+// Taking the typed text redraws the list under the mouse, and a click on a button
+// that is gone never arrives. Follow its word instead, wherever it ends up.
 let pressed = null;
 $("cues").addEventListener("pointerdown", (e) => {
-  pressed = null;
-  if (e.target.matches("input")) return;
   const b = e.target.closest(".word");
   const target = b && word({ c: +b.dataset.c, w: +b.dataset.w });
+  if (!target) return;
   commitTyping();
-  doc.cues.forEach((cue, c) => {
-    const w = cue.words.indexOf(target);
-    if (w >= 0) pressed = { c, w };
-  });
+  if (!b.isConnected) pressed = target;
+});
+addEventListener("pointercancel", () => { pressed = null; });
+addEventListener("pointerup", () => {
+  if (!pressed) return;
+  const c = doc.cues.findIndex((cue) => cue.words.includes(pressed));
+  if (c >= 0) select({ c, w: doc.cues[c].words.indexOf(pressed) });
+  pressed = null;
 });
 $("cues").addEventListener("click", (e) => {
   const b = e.target.closest(".word");
   if (b) select({ c: +b.dataset.c, w: +b.dataset.w });
-  else if (pressed && !e.target.matches("input")) select(pressed);
-  pressed = null;
 });
 $("cues").addEventListener("dblclick", (e) => {
   const b = e.target.closest(".word");
