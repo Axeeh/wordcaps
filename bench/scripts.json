@@ -1,0 +1,16 @@
+[
+  {"id": "steady", "rate": 1.0, "text": "Most people think good bread needs a fancy oven. It really does not. You need flour, water, salt and a little patience, and the rest is just waiting for the dough to rise."},
+  {"id": "short-pauses", "rate": 1.0, "text": "First {300} open the box. {400} Then {250} take out the cable {350} and plug it into the wall. {500} If the light turns green, {300} you are ready to start."},
+  {"id": "long-pauses", "rate": 1.0, "text": "Here is the secret. {1200} Nobody reads the manual. {900} They press every button {1100} until something happens, {1900} and then they call their brother."},
+  {"id": "late-start", "rate": 1.0, "text": "{1500} Good morning everyone. {700} Today we are going to clean an old bicycle chain, {600} and it will take less than five minutes."},
+  {"id": "fast", "rate": 1.4, "text": "Okay so quick update, the package came early, the color is perfect, but the size is completely wrong, so now I have to send it back and wait another week before I can show you anything."},
+  {"id": "fast-pauses", "rate": 1.4, "text": "Stop scrolling. {450} This one trick saved my garden last summer. {600} Cut the stems at an angle, {250} change the water every morning, {350} and keep them away from the window."},
+  {"id": "slow", "rate": 0.8, "text": "The old harbor was quiet that night. {600} A single boat moved across the water, {400} and somewhere behind the houses {300} a dog began to bark."},
+  {"id": "single-words", "rate": 1.0, "text": "Strong. {600} Simple. {500} Honest. {700} That is how we build furniture, {400} and that is why {800} it lasts."},
+  {"id": "short-before", "rate": 1.0, "text": "I know what it is. {500} You told me where to go. {400} So do it, {350} or let me do it. {800} That was all I had. {300} Now we can talk about it."},
+  {"id": "lists", "rate": 1.0, "text": "Pack a coat, {300} a hat, {300} an umbrella, {300} and a map. {700} If it rains, {250} go in. {400} If not, {250} stay out as long as you can."},
+  {"id": "story", "rate": 0.9, "text": "My uncle bought a boat {450} in the middle of winter. {900} He did not have a lake. {600} He did not have a trailer. {1300} But he had a plan, {300} and he was sure of it."},
+  {"id": "dense", "rate": 1.2, "text": "The first thing people get wrong about coffee is the water, because it is most of the cup, and hard water makes even expensive beans taste like nothing at all."},
+  {"id": "questions", "rate": 1.1, "text": "Is it on? {350} Good. {450} Who is it for? {300} For you. {600} What does it cost? {400} Less than a pizza. {250} And how long does it take? {500} An hour."},
+  {"id": "fast-breaks", "rate": 1.4, "text": "Turn it off, {250} count to ten, {300} turn it on. {250} Still broken? {400} Then it is the battery, {250} so take it out {300} and put a new one in."}
+]

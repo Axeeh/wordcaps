@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff
-      - run: ruff check src tests
+      - run: ruff check src tests bench
 
   # the install the README recommends on Linux and Windows, with a real model
   faster-whisper:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from wordcaps.transcribe import merge_tokens
+from wordcaps.transcribe import dtw_preset, merge_tokens, segment_tokens
 
 
 @pytest.fixture
@@ -131,6 +131,82 @@ def test_whisper_cpp_gets_the_vocabulary(monkeypatch, tmp_path, help_text, carri
     prompt = WhisperCpp(str(model), binary="w", vocab=["Ada", "Plasma"]).prompt
     assert prompt[:2] == ["--prompt", "Ada, Plasma"]
     assert ("--carry-initial-prompt" in prompt) == carried
+
+
+def _segment(text, start, end, *dtw):
+    return {"text": text, "offsets": {"from": start, "to": end},
+            "tokens": [{"t_dtw": t} for t in dtw]}
+
+
+def test_dtw_marks_where_a_token_ends():
+    tokens = segment_tokens([
+        _segment("", 0, 200, -1), _segment(" Then", 2720, 2920, 314),
+        _segment(" take", 3640, 3700, 362), _segment(".", 3700, 3950, 390, -1)])
+    assert tokens == [(0.0, 3.14, " Then"), (3.14, 3.62, " take"), (3.62, 3.9, ".")]
+
+
+def test_tokens_with_the_same_dtw_share_the_time_by_length():
+    tokens = segment_tokens([
+        _segment(" is", 0, 0, 100), _segment(" a", 0, 0, 200), _segment(" cat", 0, 0, 200)])
+    assert tokens == [(0.0, 1.0, " is"), (1.0, 1.25, " a"), (1.25, 2.0, " cat")]
+
+
+def test_without_dtw_the_offsets_are_used():
+    tokens = segment_tokens([_segment(" Hi", 200, 460, -1), _segment(" you", 500, 900)])
+    assert tokens == [(0.2, 0.46, " Hi"), (0.5, 0.9, " you")]
+
+
+def test_dtw_going_backwards_never_gives_negative_words():
+    tokens = segment_tokens([_segment(" a", 0, 0, 100), _segment(" b", 0, 0, 80)])
+    assert tokens == [(0.0, 1.0, " a"), (1.0, 1.0, " b")]
+
+
+@pytest.mark.parametrize("file, preset", [
+    ("ggml-base.bin", "base"), ("ggml-small.en.bin", "small.en"),
+    ("ggml-large-v3.bin", "large.v3"), ("ggml-large-v3-turbo.bin", "large.v3.turbo"),
+    ("ggml-base.en-q5_1.bin", "base.en"), ("ggml-large-v3-turbo-q8_0.bin", "large.v3.turbo"),
+    ("my-finetune.bin", None)])
+def test_dtw_preset_from_the_model_file(file, preset):
+    assert dtw_preset(Path(file)) == preset
+
+
+@pytest.mark.parametrize("name, help_text, options", [
+    ("ggml-base.bin", "--dtw --no-flash-attn", ["-dtw", "base", "-nfa"]),
+    ("ggml-base.bin", "--dtw", ["-dtw", "base"]),
+    ("ggml-base.bin", "", []),
+    ("custom.bin", "--dtw --no-flash-attn", [])])
+def test_whisper_cpp_turns_dtw_on_when_it_can(monkeypatch, tmp_path, name, help_text, options):
+    from wordcaps.transcribe import WhisperCpp
+
+    model = tmp_path / name
+    model.touch()
+    monkeypatch.setattr(WhisperCpp, "_help", lambda self: help_text)
+    assert WhisperCpp(str(model), binary="w").dtw == options
+
+
+def test_whisper_cpp_retries_without_dtw(monkeypatch, tmp_path, silence):
+    import json
+    from types import SimpleNamespace
+
+    from wordcaps.transcribe import WhisperCpp
+
+    model = tmp_path / "ggml-base.bin"
+    model.touch()
+    tried = []
+
+    def run(self, wav, language, base):
+        tried.append((self.gpu, bool(self.dtw)))
+        if self.dtw:
+            return SimpleNamespace(returncode=3, stderr="bad preset")
+        base.with_suffix(".json").write_text(
+            json.dumps({"transcription": [_segment(" Hi", 200, 460, -1)]}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(WhisperCpp, "_help", lambda self: "--dtw --no-flash-attn")
+    monkeypatch.setattr(WhisperCpp, "_run", run)
+    words = WhisperCpp(str(model), binary="w").transcribe(silence, "en")
+    assert tried == [(True, True), (False, True), (False, False)]
+    assert [(w.text, w.start) for w in words] == [("Hi", 0.2)]
 
 
 @pytest.mark.whisper
