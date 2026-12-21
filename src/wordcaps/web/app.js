@@ -38,10 +38,14 @@ async function api(path, body) {
 
 // A refused save stays on screen until a save goes through: other news must not
 // hide it, because the next save would overwrite the file.
-let errorFrom = null;
+const RANK = { page: 0, export: 1, save: 2 };
+let errorFrom = "page";
 function fail(error, from = "page") {
-  if (errorFrom === "save" && from !== "save") return;
-  errorFrom = error ? from : null;
+  if (RANK[from] < RANK[errorFrom]) {
+    if (error) say(error.message);
+    return;
+  }
+  errorFrom = error ? from : "page";
   $("error").textContent = error ? error.message : "";
   $("error").hidden = !error;
 }
@@ -302,13 +306,12 @@ function restyle(spec, note) {
 }
 // Waits for the captions to match the chosen style. False if that failed.
 async function settled() {
-  let ok = true;
-  while (regrouping) {
+  if (!pendingStyle) return true;
+  for (;;) {
     const current = regrouping;
-    ok = await current;
-    if (regrouping === current) regrouping = null;
+    const ok = await current;
+    if (regrouping === current) return ok; // otherwise a newer choice decides
   }
-  return ok;
 }
 async function regroup(spec, note) {
   const mine = ++restyling;
@@ -962,7 +965,7 @@ async function exportVideo() {
   $("export").textContent = "Export video";
   if (s.state === "done") say(`Exported to ${s.path}`);
   else if (s.state === "cancelled") say("Export cancelled");
-  else fail(new Error(`The export failed. ${s.error}`), "save");
+  else fail(new Error(`The export failed. ${s.error}`), "export");
 }
 $("undo").addEventListener("click", undo);
 $("redo").addEventListener("click", redo);

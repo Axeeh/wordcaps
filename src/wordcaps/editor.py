@@ -385,7 +385,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _serve(self) -> None:
         if not self._allowed():
-            self.close_connection = True  # the body, if any, is left unread
+            # closing with a body still unread can reset the connection before the
+            # answer arrives, so take a reasonable one and drop it
+            self.close_connection = True
+            length = self.headers.get("Content-Length", "")
+            if length.isdecimal() and int(length) <= 1 << 20:
+                self.rfile.read(int(length))
             self._json({"error": "forbidden"}, 403)
             return
         url = urlsplit(self.path)

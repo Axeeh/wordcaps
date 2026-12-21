@@ -177,8 +177,10 @@ def trim_video(
         blocks = analyze(extract_wav(full, Path(tmp) / "mono.wav"), threshold=threshold).blocks
         # speech that goes on after the picture ends is kept, over the last image
         frames, extra = info.frame_count, 0
-        if blocks and blocks[-1][1] > float(frames / fps) + 0.1:
-            extra = math.ceil((blocks[-1][1] + tail) * fps) - frames
+        over = blocks[-1][1] - float(frames / fps) if blocks else 0
+        if over > 0:
+            # a sliver is only the sound track being a little longer: no need for air
+            extra = math.ceil((blocks[-1][1] + (tail if over > 0.1 else 0)) * fps) - frames
         plan = plan_cuts(blocks, fps, frames + extra, min_silence=min_silence, lead=lead,
                          tail=tail, protect=[(w.start, w.end) for w in words or []])
         if len(plan.spans) > MAX_CUTS:
