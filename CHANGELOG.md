@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `bench/timing.py` measures how far each engine is from the true start of every
+  word. `bench/make_clips.ps1` creates the clips with the voices of Windows.
+
+### Changed
+
+- whisper.cpp word times now come from its DTW alignment. On the benchmark
+  (base model) the median error goes from 96 to 26 ms and the words more than
+  0.2 s off from 24% to 4%. Custom models keep the previous times.
+
+### Fixed
+
+- The first word after a pause no longer lights up before the pause, when
+  Whisper starts it on the tail of the previous phrase.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

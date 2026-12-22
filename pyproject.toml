@@ -49,7 +49,7 @@ Changelog = "https://github.com/Axeeh/wordcaps/blob/main/CHANGELOG.md"
 packages = ["src/wordcaps"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "examples", "README.md", "LICENSE", "CHANGELOG.md"]
+include = ["src", "tests", "bench", "docs", "examples", "README.md", "LICENSE", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

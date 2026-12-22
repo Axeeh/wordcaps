@@ -51,3 +51,21 @@ def test_input_is_not_mutated():
 def test_no_blocks_returns_copy():
     words, log = refine_words([Word("x", 1, 2)], [])
     assert words[0].start == 1 and log == []
+
+
+def test_word_stretched_over_a_pause_moves_after_it():
+    src = [Word("manual", 1.4, 1.85), Word("until", 1.85, 3.2), Word("then", 3.2, 3.6)]
+    words, log = refine_words(src, [(1.0, 2.0), (3.0, 4.0)])
+    assert [(w.start, w.end) for w in words] == [(1.4, 2.0), (3.0, 3.2), (3.2, 3.6)]
+    assert "past the pause" in log[0].note
+
+
+def test_word_with_a_long_part_before_the_pause_stays():
+    words, log = refine_words([Word("internet", 1.5, 3.2)], [(1.0, 2.0), (3.0, 4.0)])
+    assert (words[0].start, words[0].end) == (1.5, 3.2)
+    assert log == []
+
+
+def test_last_word_before_a_pause_stays():
+    words, _ = refine_words([Word("it", 1.85, 2.0)], [(1.0, 2.0), (3.0, 4.0)])
+    assert (words[0].start, words[0].end) == (1.85, 2.0)

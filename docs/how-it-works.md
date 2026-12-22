@@ -39,6 +39,17 @@ sub-word tokens back into words: a token that does not start with a space
 continues the previous word. Bracketed tags such as `[BLANK_AUDIO]` are
 dropped.
 
+The times come from whisper.cpp's DTW alignment (`-dtw`), which follows the
+attention of the model instead of guessing from the text. Three details matter:
+
+- flash attention is on by default and silently disables DTW, so wordcaps also
+  passes `-nfa`;
+- `t_dtw` is where a token **ends**: a word starts where the previous token ended;
+- a run of tokens with the same `t_dtw` shares that stretch of time by length.
+
+DTW needs to know the model. With a custom one, or an old build without `-dtw`,
+wordcaps falls back to whisper.cpp's plain offsets, which are less precise.
+
 `--vocab` reaches whisper.cpp as the initial prompt and faster-whisper as
 hotwords. Both nudge the model towards a spelling, neither forces it.
 
@@ -48,6 +59,9 @@ For every word:
 
 - if it **starts in silence** and speech begins before the word ends, the
   start moves to that speech onset;
+- if it **starts on the tail of a phrase** (its last 0.25 s) and ends after the
+  pause that follows, the start moves to where the voice resumes: Whisper often
+  stretches the first word after a pause backwards over it;
 - if it **ends in silence** and speech ended after the word started, the end
   moves back to that speech offset;
 - overlaps with the previous word are removed and every word lasts at least
