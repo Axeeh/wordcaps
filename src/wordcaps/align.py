@@ -1,6 +1,6 @@
 """Make Whisper's word timings agree with what the audio actually contains.
 
-Two things go wrong with raw Whisper timestamps, and both show up on screen
+Three things go wrong with raw Whisper timestamps, and all show up on screen
 as captions that lead or lag the voice:
 
 1. **Leading silence.** When a clip starts with dead air, Whisper tends to
@@ -10,6 +10,9 @@ as captions that lead or lag the voice:
 2. **Word edges in silence.** A word may start before the voice does or end
    after it stopped. :func:`refine_words` snaps those edges onto the speech
    blocks found in the loudness envelope.
+3. **Words stretched over a pause.** The first word after a pause often starts
+   on the last instants of the phrase before it, so it lights up a whole pause
+   early. :func:`refine_words` moves it to where the voice resumes.
 """
 
 from __future__ import annotations
@@ -84,12 +87,17 @@ def refine_words(
     tolerance: float = 0.05,
     min_duration: float = 0.08,
     suspect_gap: float = 0.3,
+    max_tail: float = 0.25,
 ) -> tuple[list[Word], list[Adjustment]]:
     """Snap word edges that fall in silence onto the nearest speech edge.
 
     Returns the corrected words (new objects, input untouched) and a log of
     every change. Words more than ``suspect_gap`` seconds away from any speech
     are kept but reported: they are usually Whisper hallucinations worth checking.
+
+    A word that starts within ``max_tail`` seconds of the end of a block and
+    ends in a later one belongs after the pause: it moves there, and the word
+    before it keeps the end of the block.
     """
     if not blocks:
         return [Word(w.text, w.start, w.end) for w in words], []
@@ -100,11 +108,19 @@ def refine_words(
     for w in words:
         s, e = w.start, w.end
         notes = []
-        if idx.containing(s) is None:
+        block = idx.containing(s)
+        if block is None:
             nxt = idx.next_start_after(s)
             if nxt is not None and nxt < e:
                 s = nxt
                 notes.append("start moved to speech onset")
+        elif block[1] - s <= max_tail:
+            nxt = idx.next_start_after(block[1])
+            if nxt is not None and nxt < e:
+                if out and s - max_tail <= out[-1].end < block[1]:
+                    out[-1].end = block[1]
+                s = nxt
+                notes.append("start moved past the pause")
         if idx.containing(e) is None:
             prv = idx.prev_end_before(e)
             if prv is not None and prv > s:

@@ -18,6 +18,8 @@ Read `README.md` for the user view and `docs/how-it-works.md` for the pipeline.
   (`wordcaps edit`: local HTTP server and page), `cli.py`.
 - `tests/`: pytest. Clips are generated with ffmpeg in `conftest.py`, no media
   is committed. The real-Whisper test only runs with `WORDCAPS_TEST_MODEL`.
+- `bench/`: word timing benchmark against clips with known times (see
+  `CONTRIBUTING.md`). Run it before and after touching `transcribe.py` or `align.py`.
 - `docs/demo.gif`, `docs/emphasis.png`: README assets, made from synthetic
   voices over a gradient, like `docs/editor.png`. Never use client footage or voices.
 
@@ -26,7 +28,7 @@ Read `README.md` for the user view and `docs/how-it-works.md` for the pipeline.
 ```bash
 uv venv .venv.nosync -p 3.12 && ln -sfn .venv.nosync .venv   # venv kept out of iCloud
 uv pip install -p .venv.nosync -e ".[dev]"
-.venv/bin/ruff check src tests
+.venv/bin/ruff check src tests bench
 .venv/bin/python -m pytest -q
 .venv/bin/wordcaps doctor
 ```

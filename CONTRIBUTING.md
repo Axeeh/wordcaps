@@ -17,7 +17,7 @@ You also need `ffmpeg` on your PATH.
 ## Run the checks
 
 ```bash
-ruff check src tests
+ruff check src tests bench
 pytest
 ```
 
@@ -30,6 +30,21 @@ a model (macOS only, it uses `say` to make the audio):
 wordcaps models download base
 WORDCAPS_TEST_MODEL=~/.cache/wordcaps/models/ggml-base.bin pytest -m whisper
 ```
+
+## Measure the word timings
+
+`bench/timing.py` compares each engine with the true start of every word, going
+through the same steps as `wordcaps burn`. On Windows, `make_clips.ps1` creates
+the clips with the built-in voices, which report when each word starts:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File bench/make_clips.ps1 -Out clips
+python bench/timing.py clips
+```
+
+Elsewhere, point it at your own `name.wav` files, each with a `name.words.json`
+next to it: a list of `{"text": "Hello", "start": 0.42}`. Run it before and
+after any change to `transcribe.py` or `align.py`. Never commit the clips.
 
 ## Guidelines
 
