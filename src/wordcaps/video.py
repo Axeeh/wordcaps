@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .audio import require_tool
+from .audio import AAC, require_tool
 from .models import WordcapsError
 from .render import OverlayRenderer
 
@@ -117,7 +117,7 @@ def burn(src: str | Path, dst: str | Path, renderer: OverlayRenderer, info: Vide
            "-filter_complex", "[0:v][1:v]overlay=0:0:eof_action=pass:format=auto[v]",
            "-map", "[v]", "-map", "0:a?",
            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst)]
+           *AAC, "-b:a", "192k", "-movflags", "+faststart", str(dst)]
     _pipe_frames(cmd, renderer, info.frame_count, progress or _print_progress("burning"))
 
 

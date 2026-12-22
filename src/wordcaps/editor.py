@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 
-from .audio import Analysis, analyze, extract_wav, run_ffmpeg
+from .audio import AAC, Analysis, analyze, extract_wav, run_ffmpeg
 from .cues import regroup
 from .models import (
     Document,
@@ -243,7 +243,7 @@ class Session:
                 run_ffmpeg(["-i", str(self.video), "-map", "0:v:0", "-map", "0:a:0?",
                             "-vf", "scale=-2:'2*trunc(min(960,ih)/2)'", "-c:v", "libx264",
                             "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p",
-                            "-c:a", "aac", "-movflags", "+faststart", str(part)],
+                            *AAC, "-movflags", "+faststart", str(part)],
                            "cannot make a preview copy")
                 part.replace(out)
         return out
@@ -389,7 +389,7 @@ class _Handler(BaseHTTPRequestHandler):
             # answer arrives, so take a reasonable one and drop it
             self.close_connection = True
             length = self.headers.get("Content-Length", "")
-            if length.isdecimal() and int(length) <= 1 << 20:
+            if length.isdecimal() and len(length) < 8 and int(length) <= 1 << 20:
                 self.rfile.read(int(length))
             self._json({"error": "forbidden"}, 403)
             return

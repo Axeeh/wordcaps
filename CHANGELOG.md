@@ -31,6 +31,8 @@ All notable changes to this project are documented here. The format follows
 
 - Emphasized words were an unreadable black shape in the styles whose boxed text
   and outline are both black, `reel` included.
+- With ffmpeg 9.1, `burn` could hang forever on some audio, such as speech
+  between stretches of pure silence.
 
 ## [0.2.0] - 2026-12-14
 

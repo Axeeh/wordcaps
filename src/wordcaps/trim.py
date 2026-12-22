@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import analyze, extract_wav, run_ffmpeg
+from .audio import AAC, analyze, extract_wav, run_ffmpeg
 from .models import Cue, Title, Word, WordcapsError
 from .video import probe
 
@@ -201,6 +201,6 @@ def trim_video(
             f"tpad=stop_mode=clone:stop={extra},select='{keep}',setpts=N/({rate})/TB[v]",
             "-map", "[v]", "-map", "1:a", "-r", rate,
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst),
+            *AAC, "-b:a", "192k", "-movflags", "+faststart", str(dst),
         ], f"cannot cut {src}")
     return plan

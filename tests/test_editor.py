@@ -57,6 +57,8 @@ def test_other_sites_are_refused(ask):
     assert ask("POST", "/api/save", {"doc": DOC}, headers={})[0].status == 403
     assert ask("POST", "/api/save", {"doc": DOC},
                headers={"X-Wordcaps": "1", "Origin": "https://evil.example"})[0].status == 403
+    assert ask("POST", "/api/save",
+               headers={"Content-Length": "9" * 5000})[0].status == 403
 
 
 def test_video_ranges(ask, session):

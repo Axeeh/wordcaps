@@ -19,6 +19,9 @@ import numpy as np
 from .models import WordcapsError
 
 SAMPLE_RATE = 16000
+# ffmpeg 9.1 never finishes encoding some sounds, such as speech between stretches
+# of pure silence, with its default AAC coder and sometimes with "twoloop"
+AAC = ["-c:a", "aac", "-aac_coder", "fast"]
 
 
 def require_tool(name: str) -> str:
