@@ -52,3 +52,30 @@ def load_font(spec: str, size: int, index: int = 0) -> ImageFont.FreeTypeFont:
         return ImageFont.truetype(font_file(spec), max(1, size), index=index)
     except OSError as e:
         raise WordcapsError(f"cannot open font '{spec}' (index {index}): {e}") from e
+
+
+_EMOJI_FONTS = (
+    "C:/Windows/Fonts/seguiemj.ttf",
+    "/System/Library/Fonts/Apple Color Emoji.ttc",
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+)
+
+
+@cache
+def find_emoji_font(spec: str = "auto") -> str | None:
+    """The color emoji font of the system, or None when there is none."""
+    if spec != "auto":
+        return font_file(spec)
+    for path in _EMOJI_FONTS:
+        if Path(path).is_file():
+            return path
+    if shutil.which("fc-match"):
+        res = subprocess.run(["fc-match", "-f", "%{file}", "emoji:color=true"],
+                             capture_output=True, encoding="utf-8", errors="replace")
+        found = res.stdout.strip()
+        if "emoji" in Path(found).name.lower() and Path(found).is_file():
+            return found
+    return None

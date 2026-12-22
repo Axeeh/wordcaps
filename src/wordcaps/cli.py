@@ -14,20 +14,23 @@ from pathlib import Path
 from . import __version__, whisper_models
 from .align import refine_words
 from .audio import analyze, extract_wav
-from .cues import group_words, restore_words
+from .cues import group_words, regroup
 from .export import to_ass, to_srt, to_vtt
-from .fonts import BUNDLED, font_file
+from .fonts import BUNDLED, find_emoji_font, font_file
 from .models import (
     Cue,
+    Document,
     Source,
+    Title,
     Word,
     WordcapsError,
-    load_captions,
+    load_document,
     load_source,
     save_captions,
 )
 from .render import OverlayRenderer
-from .style import Style, load_style, preset_names
+from .style import Style, load_style, preset_names, style_from_captions
+from .text import has_emoji
 from .verify import check_coverage
 
 
@@ -51,8 +54,18 @@ def _parse_set(items: list[str] | None) -> dict:
     return out
 
 
-def _style(args) -> Style:
-    return load_style(args.style, _parse_set(getattr(args, "set", None)))
+def _style(args, doc: Document | None = None) -> Style:
+    """``--style`` wins, then the style saved in the captions file, then reel."""
+    overrides = _parse_set(args.set)
+    if doc and doc.style and args.style is None:
+        return style_from_captions(doc.style, overrides)
+    return load_style(args.style or "reel", overrides)
+
+
+def _style_spec(args) -> dict | None:
+    """What a captions file remembers of the style, None for the default one."""
+    spec = {"extends": args.style or "reel", **_parse_set(args.set)}
+    return None if spec == {"extends": "reel"} else spec
 
 
 def _threshold(value: str) -> float | None:
@@ -68,9 +81,20 @@ def _group(words: list[Word], style: Style) -> list[Cue]:
     return group_words(words, **style.grouping())
 
 
-def _cues_from_file(path: str, style: Style) -> tuple[list[Cue], str | None]:
-    cues, loose, lang = load_captions(path)
-    return (cues or _group(loose, style)), lang
+def _open_captions(args) -> tuple[Document, Style]:
+    """The captions file of the command, grouped, with the style to draw it in."""
+    doc = load_document(args.captions)
+    style = _style(args, doc)
+    doc.cues = doc.cues or _group(doc.words, style)
+    _hint_restyle(args.captions, style)
+    return doc, style
+
+
+def _hint_emoji(doc: Document, style: Style) -> None:
+    texts = [c.text for c in doc.cues] + ([doc.title.text] if doc.title else [])
+    if any(map(has_emoji, texts)) and not find_emoji_font(style.emoji_font):
+        log("note: no color emoji font found, so emoji may show as empty boxes. Install one "
+            "(Debian/Ubuntu: apt install fonts-noto-color-emoji) or set emoji_font to a file.")
 
 
 def _hint_restyle(path: str, style: Style) -> None:
@@ -111,7 +135,7 @@ def _transcribe(args, style: Style) -> tuple[list[Cue], str | None, Source]:
 
 def _coverage(video: str, cues: list[Cue], threshold: float | None) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
-        wav = extract_wav(video, Path(tmp) / "a.wav")
+        wav = extract_wav(video, Path(tmp) / "a.wav", align=True)
         analysis = analyze(wav, threshold=threshold)
     rep = check_coverage(analysis.blocks, cues)
     if rep.ok:
@@ -125,13 +149,28 @@ def _coverage(video: str, cues: list[Cue], threshold: float | None) -> bool:
     return rep.ok
 
 
+def _title(args) -> Title | None:
+    if not (args.title and args.title.strip()):
+        return None
+    return Title(args.title.replace("\\n", "\n"), 0.0, args.title_time)
+
+
+def _seconds(value: str) -> float:
+    try:
+        n = float(value)
+    except ValueError:
+        n = -1
+    if not 0 <= n < float("inf"):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a number of seconds")
+    return n
+
+
 # ---------------------------------------------------------------- commands
 
 
 def cmd_burn(args) -> int:
     from .video import burn, export_overlay, probe
 
-    style = _style(args)
     info = probe(args.input)
     src = Path(args.input)
     if args.overlay_only:
@@ -141,18 +180,23 @@ def cmd_burn(args) -> int:
     if out.resolve() == src.resolve():
         raise WordcapsError("output would overwrite the input")
 
+    title = _title(args)
     if args.captions:
-        cues, lang = _cues_from_file(args.captions, style)
-        _hint_restyle(args.captions, style)
+        doc, style = _open_captions(args)
+        title = title or doc.title
     else:
+        style = _style(args)
         cues, lang, source = _transcribe(args, style)
+        doc = Document(cues, language=lang)
         cap = out.with_name(f"{out.stem}.json")
-        save_captions(cap, cues, lang, source)
+        save_captions(cap, cues, lang, source, title=title, style=_style_spec(args))
         log(f"captions saved to {cap} (edit it and pass --captions to re-render)")
 
+    cues, doc.title = doc.cues, title
+    _hint_emoji(doc, style)
     log(f"{info.width}x{info.height} @ {float(info.fps):.3f} fps, {info.duration:.1f}s, "
         f"style {style.name}")
-    renderer = OverlayRenderer(cues, style, info.width, info.height, float(info.fps))
+    renderer = OverlayRenderer(cues, style, info.width, info.height, float(info.fps), title)
     if args.overlay_only:
         export_overlay(out, renderer, info)
     else:
@@ -168,7 +212,7 @@ def cmd_transcribe(args) -> int:
     cues, lang, source = _transcribe(args, style)
     src = Path(args.input)
     out = Path(args.output or src.with_name(f"{src.stem}.json"))
-    save_captions(out, cues, lang, source)
+    save_captions(out, cues, lang, source, style=_style_spec(args))
     log(f"wrote {out}")
     return 0
 
@@ -176,26 +220,17 @@ def cmd_transcribe(args) -> int:
 def cmd_restyle(args) -> int:
     style = _style(args)
     src = Path(args.captions)
-    out = Path(args.output or src.with_name(f"{src.stem}.{Path(args.style).stem}.json"))
+    out = Path(args.output or src.with_name(f"{src.stem}.{Path(args.style or 'reel').stem}.json"))
     if out.resolve() == src.resolve():
         raise WordcapsError("output would overwrite the input")
-    cues, words, lang = load_captions(src)
-    if cues:
-        source = load_source(src)
-        if source:
-            words = restore_words(cues, source)
-        else:
-            log(f"note: {src} does not hold the original text (made by hand or by wordcaps "
-                "0.1), so capitals and punctuation stay as they are")
-            words = [w for c in cues for w in c.words]
-    # as precise as the file, so grouping the saved source again gives the same captions
-    words = [Word(w.text, round(w.start, 4), round(w.end, 4)) for w in words]
-    cues = _group(words, style)
-    if not cues:
-        raise WordcapsError(f"nothing left to show with style {args.style}: "
-                            "the captions are only punctuation, which it removes")
-    save_captions(out, cues, lang, Source(words, style.grouping()))
-    log(f"{len(words)} words in {len(cues)} captions")
+    doc = load_document(src)
+    source = load_source(src) if doc.cues else None
+    if doc.cues and not source:
+        log(f"note: {src} does not hold the original text (made by hand or by wordcaps "
+            "0.1), so capitals and punctuation stay as they are")
+    cues, source = regroup(doc.cues or doc.words, source, style)
+    save_captions(out, cues, doc.language, source, title=doc.title, style=_style_spec(args))
+    log(f"{len(source.words)} words in {len(cues)} captions")
     log(f"wrote {out}")
     return 0
 
@@ -203,15 +238,15 @@ def cmd_restyle(args) -> int:
 def cmd_preview(args) -> int:
     from .video import preview, probe
 
-    style = _style(args)
     info = probe(args.input)
-    cues, _ = _cues_from_file(args.captions, style)
-    _hint_restyle(args.captions, style)
+    doc, style = _open_captions(args)
+    _hint_emoji(doc, style)
+    cues = doc.cues
     t = args.at
     if t is None:
         c = cues[0]
         t = c.words[min(1, len(c.words) - 1)].start + 0.2
-    renderer = OverlayRenderer(cues, style, info.width, info.height, float(info.fps))
+    renderer = OverlayRenderer(cues, style, info.width, info.height, float(info.fps), doc.title)
     out = args.output or "preview.png"
     preview(args.input, renderer, t).save(out)
     log(f"wrote {out} (t = {t:.2f}s)")
@@ -219,17 +254,27 @@ def cmd_preview(args) -> int:
 
 
 def cmd_export(args) -> int:
-    style = _style(args)
-    cues, _ = _cues_from_file(args.captions, style)
-    _hint_restyle(args.captions, style)
     fmt = args.format or (Path(args.output).suffix.lstrip(".") if args.output else "srt")
+    if fmt in ("srt", "vtt") and args.style is None and not args.set:
+        # plain text: a saved style that cannot be found from here does not matter
+        doc = load_document(args.captions)
+        if not doc.cues:
+            try:
+                style = _style(args, doc)
+            except WordcapsError as e:
+                log(f"note: {e}. Captions grouped as in the default style.")
+                style = load_style()
+            doc.cues = _group(doc.words, style)
+    else:
+        doc, style = _open_captions(args)
+    cues = doc.cues
     if fmt == "srt":
         text = to_srt(cues)
     elif fmt == "vtt":
         text = to_vtt(cues)
     elif fmt == "ass":
         w, h = (int(x) for x in args.size.lower().split("x"))
-        text = to_ass(cues, style, w, h)
+        text = to_ass(cues, style, w, h, doc.title)
     else:
         raise WordcapsError(f"unknown format {fmt!r} (srt, vtt, ass)")
     if args.output:
@@ -241,8 +286,65 @@ def cmd_export(args) -> int:
 
 
 def cmd_verify(args) -> int:
-    cues, _ = _cues_from_file(args.captions, load_style("reel"))
+    doc = load_document(args.captions)
+    cues = doc.cues or _group(doc.words, load_style("reel"))
     return 0 if _coverage(args.video, cues, args.threshold) else 1
+
+
+def cmd_trim(args) -> int:
+    from .trim import retime_cues, retime_title, retime_words, trim_video
+
+    src = Path(args.input)
+    out = Path(args.output or src.with_name(f"{src.stem}.trimmed.mp4"))
+    if out.resolve() == src.resolve():
+        raise WordcapsError("output would overwrite the input")
+    cap = out.with_suffix(".json")
+    doc, source = None, None
+    if args.captions:
+        if cap.resolve() == Path(args.captions).resolve():
+            raise WordcapsError("output would overwrite the captions file, use another -o")
+        doc, source = load_document(args.captions), load_source(args.captions)
+    words = [w for c in doc.cues for w in c.words] + doc.words if doc else []
+    plan = trim_video(src, out, threshold=args.threshold, min_silence=args.min_silence,
+                      lead=args.pad_before, tail=args.pad_after, words=words, crf=args.crf,
+                      preset=args.preset, progress=log)
+    log(f"wrote {out}")
+    if doc:
+        cues = retime_cues(doc.cues, plan)
+        if not cues:
+            cues = _group(retime_words(doc.words, plan), style_from_captions(doc.style))
+        if source:
+            source = Source(retime_words(source.words, plan), source.options)
+        save_captions(cap, cues, doc.language, source, title=retime_title(doc.title, plan),
+                      style=doc.style)
+        log(f"wrote {cap}, the same captions on the new times")
+    return 0
+
+
+def cmd_edit(args) -> int:
+    from .editor import Session, serve
+
+    src = Path(args.input)
+    if not src.is_file():
+        raise WordcapsError(f"video not found: {src}")
+    fresh = src.with_name(f"{src.stem}.captioned.json")
+    found = [p for p in (fresh, src.with_name(f"{src.stem}.json")) if p.is_file()]
+    captions = Path(args.captions) if args.captions else found[0] if found else None
+    spec = _style_spec(args) or ({"extends": "reel"} if args.style else None)
+    if captions is None:
+        cues, lang, source = _transcribe(args, _style(args))
+        captions = fresh
+        save_captions(captions, cues, lang, source, style=spec)
+        log(f"captions saved to {captions}")
+    else:
+        log(f"opening {captions}")
+        doc = load_document(captions)
+        if args.set and args.style is None and doc.style:
+            spec = {**doc.style, **_parse_set(args.set)}
+        _hint_emoji(doc, _style(args, doc))
+    serve(Session(src, captions, args.output, style=spec, threshold=args.threshold),
+          args.port, open_browser=args.browser, log=log)
+    return 0
 
 
 def cmd_sheet(args) -> int:
@@ -303,6 +405,8 @@ def cmd_doctor(args) -> int:
         "installed" if fw else "optional: pip install 'wordcaps[faster-whisper]'")
     for name in BUNDLED:
         row("font", bool(font_file(name)), name)
+    emoji = find_emoji_font()
+    row("emoji font", bool(emoji), emoji or "optional: apt install fonts-noto-color-emoji")
     if not (cpp and models) and not fw:
         print("\nNo speech-to-text backend ready: you can still burn an existing captions file.")
     return 0 if ok else 1
@@ -312,8 +416,9 @@ def cmd_doctor(args) -> int:
 
 
 def _add_style_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--style", default="reel",
-                   help="preset name or .toml file (default: reel). See: wordcaps styles")
+    p.add_argument("--style",
+                   help="preset name or .toml file (default: the one saved in the captions "
+                        "file, or reel). See: wordcaps styles")
     p.add_argument("--set", action="append", metavar="KEY=VALUE",
                    help="override one style option, e.g. --set highlight=#00E5FF (repeatable)")
 
@@ -350,12 +455,44 @@ def build_parser() -> argparse.ArgumentParser:
                    help="write only the captions with alpha (ProRes 4444 .mov) for editors")
     p.add_argument("--crf", type=int, default=18, help="x264 quality, lower is better (18)")
     p.add_argument("--preset", default="medium", help="x264 speed preset (medium)")
+    p.add_argument("--title", metavar="TEXT",
+                   help="big text over the opening, *asterisks* highlight words")
+    p.add_argument("--title-time", type=_seconds, default=3.0, metavar="SECONDS",
+                   help="how long the title stays (3)")
     p.add_argument("--no-verify", dest="verify", action="store_false",
                    help="skip the speech coverage check")
     _add_style_args(p)
     _add_stt_args(p)
     _add_threshold(p)
     p.set_defaults(func=cmd_burn)
+
+    p = sub.add_parser("edit", help="fix words, timing and look in the browser, then export")
+    p.add_argument("input")
+    p.add_argument("--captions", help="captions file to edit (default: the one next to the "
+                                      "video, or a new transcription)")
+    p.add_argument("-o", "--output", help="exported video (default: INPUT.captioned.mp4)")
+    p.add_argument("--port", type=int, default=0, help="local port (default: a free one)")
+    p.add_argument("--no-browser", dest="browser", action="store_false",
+                   help="print the address without opening it")
+    _add_style_args(p)
+    _add_stt_args(p)
+    _add_threshold(p)
+    p.set_defaults(func=cmd_edit)
+
+    p = sub.add_parser("trim", help="cut the silences out of a video")
+    p.add_argument("input")
+    p.add_argument("-o", "--output", help="default: INPUT.trimmed.mp4")
+    p.add_argument("--captions", help="captions file to move onto the new times")
+    p.add_argument("--min-silence", type=_seconds, default=0.5, metavar="SECONDS",
+                   help="leave shorter pauses alone (0.5)")
+    p.add_argument("--pad-before", type=_seconds, default=0.10, metavar="SECONDS",
+                   help="silence kept before each phrase (0.10)")
+    p.add_argument("--pad-after", type=_seconds, default=0.18, metavar="SECONDS",
+                   help="silence kept after each phrase (0.18)")
+    p.add_argument("--crf", type=int, default=18, help="x264 quality, lower is better (18)")
+    p.add_argument("--preset", default="medium", help="x264 speed preset (medium)")
+    _add_threshold(p)
+    p.set_defaults(func=cmd_trim)
 
     p = sub.add_parser("transcribe", help="write an editable captions file")
     p.add_argument("input")

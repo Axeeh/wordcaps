@@ -19,6 +19,9 @@ import numpy as np
 from .models import WordcapsError
 
 SAMPLE_RATE = 16000
+# ffmpeg 9.1 never finishes encoding some sounds, such as speech between stretches
+# of pure silence, with its default AAC coder and sometimes with "twoloop"
+AAC = ["-c:a", "aac", "-aac_coder", "fast"]
 
 
 def require_tool(name: str) -> str:
@@ -31,6 +34,13 @@ def require_tool(name: str) -> str:
     return path
 
 
+def run_ffmpeg(args: list[str], failure: str) -> None:
+    cmd = [require_tool("ffmpeg"), "-v", "error", "-nostdin", "-y", *args]
+    res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        raise WordcapsError(f"{failure}:\n{res.stderr.strip()[-3000:]}")
+
+
 def extract_wav(
     src: str | Path,
     dest: str | Path,
@@ -38,15 +48,24 @@ def extract_wav(
     start: float | None = None,
     duration: float | None = None,
     sample_rate: int = SAMPLE_RATE,
+    channels: int = 1,
+    align: bool = False,
 ) -> Path:
-    """Decode the audio of ``src`` into a mono 16-bit WAV."""
+    """Decode the audio of ``src`` into a 16-bit WAV, mono by default.
+
+    ``align`` fills with silence when the audio starts after the picture, so the
+    WAV shares the timeline of the video.
+    """
     cmd = [require_tool("ffmpeg"), "-v", "error", "-nostdin"]
     if start:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-i", str(src)]
     if duration:
         cmd += ["-t", f"{duration:.3f}"]
-    cmd += ["-vn", "-ac", "1", "-ar", str(sample_rate), "-c:a", "pcm_s16le", "-y", str(dest)]
+    if align:
+        cmd += ["-af", "aresample=async=1:first_pts=0"]
+    cmd += ["-vn", "-ac", str(channels), "-ar", str(sample_rate), "-c:a", "pcm_s16le",
+            "-y", str(dest)]
     res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise WordcapsError(f"ffmpeg could not read the audio of {src}:\n{res.stderr.strip()}")

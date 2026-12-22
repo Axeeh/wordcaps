@@ -1,6 +1,7 @@
 """End-to-end tests through ffmpeg, with a hand-written captions file."""
 
 import json
+import subprocess
 
 import numpy as np
 import pytest
@@ -84,3 +85,20 @@ def test_ffmpeg_failure_is_reported(make_video, captions, tmp_path, capsys):
     out = tmp_path / "missing folder" / "out.mp4"
     assert main(["burn", str(make_video()), "-o", str(out), "--captions", str(captions)]) == 2
     assert "ffmpeg failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("rate", [16000, 48000])
+def test_speech_between_silences_does_not_hang_ffmpeg(tmp_path, make_video, rate):
+    """ffmpeg 9.1 never finished this sound with its default AAC coder."""
+    clip = make_video(width=160, height=90, duration=6.0, bursts=((2.3, 2.8), (5.1, 5.7)))
+    src = tmp_path / "src.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-f", "lavfi", "-i",
+                    "aevalsrc='0.5*sin(2*PI*440*t)*(between(t,2.3,2.8)+between(t,5.1,5.7))'"
+                    f":s={rate}:d=6", "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                    "-c:a", "pcm_s16le", str(src)], check=True, timeout=60)
+    captions = tmp_path / "c.json"
+    captions.write_text(json.dumps({"cues": [{"words": [["HELLO", 2.3, 2.8]]},
+                                             {"words": [["THERE", 5.1, 5.7]]}]}))
+    out = tmp_path / "out.mp4"
+    assert main(["burn", str(src), "-o", str(out), "--captions", str(captions)]) == 0
+    assert probe(out).has_audio

@@ -1,7 +1,7 @@
 import pytest
 
 from wordcaps.models import WordcapsError
-from wordcaps.style import load_style, parse_color, preset_names
+from wordcaps.style import load_style, parse_color, preset_names, style_from_captions
 
 
 def test_all_presets_load():
@@ -50,3 +50,23 @@ def test_to_toml_roundtrip(tmp_path):
     f.write_text(load_style("ocean", {"emphasis": ["WOW"]}).to_toml())
     again = load_style(str(f))
     assert again.highlight == (51, 169, 244) and again.emphasis == ["WOW"]
+
+
+def test_speaker_colors_round_trip(tmp_path):
+    p = tmp_path / "s.toml"
+    p.write_text(load_style("box", {"speaker_colors": ["#010203"]}).to_toml())
+    assert load_style(str(p)).speaker_colors == [(1, 2, 3)]
+
+
+def test_wrong_types_are_explained():
+    for bad in ({"size": "big"}, {"max_words": 2.5}, {"uppercase": 1}, {"glow": 99},
+                {"enter": "spin"}, {"speaker_colors": "#FFF"}, {"color": [1, 2, 300]},
+                {"emphasis": "WOW"}, {"size": float("nan")}):
+        with pytest.raises(WordcapsError):
+            load_style("reel", bad)
+
+
+def test_style_from_captions():
+    assert style_from_captions(None) == load_style("reel")
+    style = style_from_captions({"extends": "box", "size": 0.05}, {"size": 0.04})
+    assert style.size == 0.04 and style.highlight_mode == "box" and style.name == "box"

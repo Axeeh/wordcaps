@@ -232,7 +232,7 @@ def transcribe_media(
     the caller needs for :func:`wordcaps.align.refine_words`.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        full = extract_wav(src, Path(tmp) / "full.wav")
+        full = extract_wav(src, Path(tmp) / "full.wav", align=True)
         analysis = analyze(full, threshold=threshold)
         segments = plan_segments(analysis.blocks)
         words: list[Word] = []

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .models import Cue
+from .models import Cue, Title
 from .render import OverlayRenderer
 from .style import Style
 
@@ -50,10 +50,20 @@ def _ass_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
 
 
-def to_ass(cues: list[Cue], style: Style, width: int = 1080, height: int = 1920) -> str:
+def _title_line(row: list[tuple[str, bool, float, bool]], style: Style) -> str:
+    out = ""
+    for text, on, _, new_word in row:
+        color = style.title_highlight if on else style.title_color
+        out += " " if out and new_word else ""
+        out += _ass_inline_color(color) + _ass_escape(text)
+    return out
+
+
+def to_ass(cues: list[Cue], style: Style, width: int = 1080, height: int = 1920,
+           title: Title | None = None) -> str:
     """ASS with one event per spoken word, so the highlight moves exactly as
-    in the burned-in version. Box and pop animations are not reproduced."""
-    r = OverlayRenderer(cues, style, width, height, fps=30)
+    in the burned-in version. Animations and boxes are not reproduced."""
+    r = OverlayRenderer(cues, style, width, height, fps=30, title=title)
     family = r.font.getname()[0]
     stroke = round(style.stroke * r.size)
     shadow = round(style.shadow_offset * r.size) if style.shadow else 0
@@ -78,8 +88,15 @@ def to_ass(cues: list[Cue], style: Style, width: int = 1080, height: int = 1920)
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
-    hl, reset = _ass_inline_color(style.highlight), _ass_inline_color(style.color)
+    reset = _ass_inline_color(style.color)
     events = []
+    if title and r.title_lines:
+        y = round(style.title_baseline * height + 1.12 * r.title_size * (len(r.title_lines) - 1)
+                  + 0.2 * r.title_size)
+        text = "\\N".join(_title_line(row, style) for row in r.title_lines)
+        events.append(
+            f"Dialogue: 1,{_ass_time(title.start)},{_ass_time(title.end)},Default,,0,0,0,,"
+            f"{{\\an2\\pos({width // 2},{y})\\fs{r.title_size}}}{text}")
     for ci, cue in enumerate(r.cues):
         lines = [[wi for wi, _ in row] for row in r.layouts[ci]]
         # Match the overlay: keep the cue visible during gaps in edited timings.
@@ -87,6 +104,7 @@ def to_ass(cues: list[Cue], style: Style, width: int = 1080, height: int = 1920)
             " ".join(_ass_escape(cue.words[j].text) for j in line) for line in lines
         )
         covered_until = cue.start
+        hl = _ass_inline_color(style.highlight_for(cue.speaker))
         for wi, w in enumerate(cue.words):
             if w.start > covered_until and _ass_time(covered_until) != _ass_time(w.start):
                 events.append(

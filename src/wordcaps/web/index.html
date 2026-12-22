@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wordcaps editor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 20 20"><path d="M6 4.2v11.6L15.5 10z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 20 20"><path d="M6.5 4.5v11M13.5 4.5v11"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.5H12a4 4 0 0 1 0 8H8"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 20 20"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.5H8a4 4 0 0 0 0 8h4"/></symbol>
+</svg>
+
+<header class="bar">
+  <h1 id="file">Opening…</h1>
+  <p id="status" role="status"></p>
+  <div class="actions">
+    <button id="undo" class="icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg><use href="#i-undo"/></svg></button>
+    <button id="redo" class="icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg><use href="#i-redo"/></svg></button>
+    <button id="save" title="Save the captions file (Ctrl+S)" disabled>Save</button>
+    <button id="export" class="primary" disabled>Export video</button>
+  </div>
+</header>
+
+<p id="error" class="error" role="alert" hidden></p>
+
+<main>
+  <section class="stage-area" aria-label="Preview">
+    <div id="stage">
+      <video id="video" playsinline preload="auto"></video>
+      <img id="title-layer" class="layer" alt="" hidden>
+      <img id="cue-layer" class="layer" alt="" hidden>
+      <p id="stage-note" hidden></p>
+    </div>
+    <div class="transport">
+      <button id="play" class="icon" aria-label="Play" title="Play or pause (Space)"><svg><use href="#i-play"/></svg></button>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position in the video">
+      <output id="clock">0:00.0</output>
+    </div>
+  </section>
+
+  <section class="script" aria-labelledby="script-title">
+    <h2 id="script-title">Captions</h2>
+    <p class="hint">Click a word to jump to it. Double-click to retype it.</p>
+    <ol id="cues"></ol>
+  </section>
+
+  <aside class="panel" aria-label="Settings">
+    <section id="word-panel">
+      <h2>Word</h2>
+      <p class="hint" id="word-empty">Select a word in the captions or on the timeline.</p>
+      <form id="word-form" hidden>
+        <label class="wide">Text <input id="w-text" type="text" autocomplete="off" spellcheck="true"></label>
+        <label>Starts <input id="w-start" type="number" step="0.02" min="0"></label>
+        <label>Ends <input id="w-end" type="number" step="0.02" min="0"></label>
+        <label class="check wide"><input id="w-emphasis" type="checkbox"> Emphasize this word</label>
+        <label class="wide">Speaker of this caption
+          <select id="w-speaker"><option value="1">Speaker 1</option><option value="2">Speaker 2</option><option value="3">Speaker 3</option><option value="4">Speaker 4</option></select>
+        </label>
+        <label class="wide"><span id="w-speaker-label">Color of speaker 1</span> <input id="w-speaker-color" type="color"></label>
+        <div class="grid wide">
+          <button type="button" id="split" title="S">Split caption here</button>
+          <button type="button" id="join" title="J">Join next caption</button>
+          <button type="button" id="line">Start new line</button>
+          <button type="button" id="add">Add word after</button>
+          <button type="button" id="delete" class="danger wide" title="Delete">Delete word</button>
+        </div>
+      </form>
+    </section>
+
+    <section>
+      <h2>Title</h2>
+      <div class="fields">
+        <label class="wide">Text on the opening <textarea id="t-text" rows="2" placeholder="STOP *DOING* THIS"></textarea></label>
+        <p class="hint wide">Put *asterisks* around the words to highlight.</p>
+        <label>Appears <input id="t-start" type="number" step="0.1" min="0" value="0"></label>
+        <label>Leaves <input id="t-end" type="number" step="0.1" min="0" value="3"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Look</h2>
+      <div class="fields">
+        <label class="wide">Style <select id="s-preset"></select></label>
+        <label>Spoken word <input id="s-highlight" type="color"></label>
+        <label>Other words <input id="s-color" type="color"></label>
+        <label>Highlight <select id="s-mode"></select></label>
+        <label>Entrance <select id="s-enter"></select></label>
+        <label class="wide">Text size <input id="s-size" type="range" min="0.02" max="0.12" step="0.001"></label>
+        <label class="wide">Height on screen <input id="s-baseline" type="range" min="0.1" max="0.97" step="0.005"></label>
+        <label class="wide">Words per caption <input id="s-words" type="range" min="1" max="10" step="1"><output id="s-words-out"></output></label>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<section class="timeline" aria-label="Timeline">
+  <canvas id="timeline" height="112"></canvas>
+  <p id="timeline-help">Drag a word to move it, or its edges to change when it lights up.</p>
+</section>
+<script src="app.js"></script>
+</body>
+</html>

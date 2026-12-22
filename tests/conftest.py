@@ -3,6 +3,8 @@ import subprocess
 
 import pytest
 
+from wordcaps.audio import AAC
+
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
@@ -21,8 +23,8 @@ def make_video(tmp_path):
              "-f", "lavfi", "-i", f"testsrc2=s={width}x{height}:r={fps}:d={duration}",
              "-f", "lavfi", "-i", f"aevalsrc='0.5*sin(2*PI*440*t)*({gate})':s=16000:d={duration}",
              "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-             "-c:a", "aac", "-shortest", str(out)],
-            check=True,
+             *AAC, "-shortest", str(out)],
+            check=True, timeout=60,
         )
         return out
 

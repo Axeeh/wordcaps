@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import replace
 
-from .models import Cue, Source, Word
+from .models import Cue, Source, Word, WordcapsError
+from .style import Style
 
 _SENTENCE_END = re.compile(r"[.!?…]+[\"'”»)]*$")
 _CLAUSE_END = re.compile(r"[,;:–]+[\"'”»)]*$")
@@ -36,7 +38,8 @@ def group_words(
 
     A new cue starts when the current one would exceed ``max_words`` or
     ``max_chars``, after a pause longer than ``max_pause``, after the end of a
-    sentence, or after a comma once the cue has at least two words.
+    sentence, after a comma once the cue has at least two words, or when
+    another speaker takes over.
 
     Inside a cue each word is stretched to the start of the next, so the
     karaoke highlight never blinks off between words; between cues, gaps
@@ -54,12 +57,13 @@ def group_words(
             len(cur) >= max_words
             or cur_chars + 1 + len(text) > max_chars
             or w.start - cur[-1].end > max_pause
+            or w.speaker != cur[-1].speaker
             or _SENTENCE_END.search(prev_raw)
             or (len(cur) >= 2 and _CLAUSE_END.search(prev_raw))
         ):
             groups.append(cur)
             cur, cur_chars = [], 0
-        cur.append(Word(text, w.start, w.end))
+        cur.append(replace(w, text=text))
         cur_chars += len(text) + (1 if cur_chars else 0)
         prev_raw = w.text.strip()
     if cur:
@@ -190,5 +194,27 @@ def restore_words(cues: list[Cue], source: Source, reach: float = 2.0) -> list[W
         # grouping stretched this word up to the next one
         if n in match and same(end, written[match[n]].end) and originals[match[n]].end > w.start:
             end = originals[match[n]].end
-        out.append(Word(texts[n], w.start, end))
+        out.append(replace(w, text=texts[n], end=end))
     return sorted(out, key=lambda w: w.start)
+
+
+def regroup(captions: list[Cue] | list[Word], source: Source | None, style: Style
+            ) -> tuple[list[Cue], Source]:
+    """Group captions again for ``style``, keeping the manual edits.
+
+    Without a ``source`` the original capitals and punctuation are gone, so the
+    words are used as they are.
+    """
+    if captions and isinstance(captions[0], Word):
+        words = list(captions)
+    elif source:
+        words = restore_words(captions, source)
+    else:
+        words = [w for c in captions for w in c.words]
+    # as precise as the file, so grouping the saved source again gives the same captions
+    words = [replace(w, start=round(w.start, 4), end=round(w.end, 4)) for w in words]
+    cues = group_words(words, **style.grouping())
+    if not cues:
+        raise WordcapsError(f"nothing left to show with style {style.name}: "
+                            "the captions are only punctuation, which it removes")
+    return cues, Source(words, style.grouping())

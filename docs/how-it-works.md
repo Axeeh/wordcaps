@@ -115,6 +115,9 @@ Frames are streamed as raw RGBA into ffmpeg's stdin and composited with the
 `--overlay-only` sends the same frames to a ProRes 4444 encoder instead, which
 keeps the alpha channel for video editors.
 
+The title is a second layer over the same frames. Emoji are drawn apart, with
+the color font of the system, because Pillow draws one font at a time.
+
 ## 6. Verify the result (`verify.py`)
 
 The finished file goes back through step 1. wordcaps samples every speech
@@ -126,3 +129,25 @@ reported as notes.
 This check is independent of Whisper on purpose: it catches phrases that got
 dropped during transcription, captions deleted by mistake while editing the
 JSON, and timings typed wrong by hand.
+
+## The editor (`editor.py`, `web/`)
+
+`wordcaps edit` serves one page on `127.0.0.1`. The page holds the captions
+being edited and sends the whole document after each change. The server checks
+it and returns the distinct pictures of each caption, drawn by `render.py`, with
+the time each one appears. The page shows them over the video, so there is no
+second renderer that could disagree with the final file. Files are written only
+on save and export. Each tab has its own draft, and a save is refused once when
+the file changed after the tab opened it.
+
+Requests with another `Host` or `Origin` are refused, and changes need a custom
+header that other websites cannot send, so a page open in another tab cannot
+reach your files.
+
+## Cutting silences (`trim.py`)
+
+The speech blocks of step 1, plus some air around them, are what stays. Cuts
+fall on whole frames, and the audio is cut at the same instants with an 8 ms fade
+on each side, so picture and sound cannot drift apart. Word times go through the
+same map. Captioned words are kept from start to end even where they fall below
+the threshold, because quiet endings do.

@@ -69,8 +69,22 @@ wordcaps burn talk.mp4 --lang en
 ```
 
 This writes `talk.captioned.mp4`, plus `talk.captioned.json` with every word
-and its timing. Whisper will get a few words wrong: open the JSON, fix them,
-and render again without transcribing:
+and its timing. Whisper will get a few words wrong. Fix them in the browser:
+
+```bash
+wordcaps edit talk.mp4
+```
+
+![The editor: preview, captions, settings and timeline](docs/editor.png)
+
+Click a word to jump to it and double-click to retype it. Drag it on the
+timeline to change when it lights up, emphasize it, split and join captions,
+pick a style and add a title. The preview is drawn by the same code that burns
+the captions in, so the exported video looks the same. Run on a video without
+captions, `edit` transcribes it first. Everything stays on your computer: the
+page is served by wordcaps itself and works offline.
+
+Prefer a text editor? Change the JSON and render again without transcribing:
 
 ```bash
 wordcaps burn talk.mp4 --captions talk.captioned.json
@@ -90,7 +104,8 @@ The captions file keeps one caption per line, so it stays easy to edit:
 ```
 
 Each word is `[text, start, end]` in seconds. Add `"lines": [0, 2]` to a cue to
-force a line break before its third word. The `source` part at the end of the
+force a line break before its third word, `"emphasis": [1]` to emphasize its
+second word, or `"speaker": 2` to give it the color of another speaker. The `source` part at the end of the
 file keeps the words as they were heard: leave it alone, `wordcaps restyle`
 needs it.
 
@@ -103,6 +118,29 @@ wordcaps burn talk.mp4 --lang en --vocab "Kubernetes, Grafana, Ada Lovelace"
 
 A few dozen words at most: Whisper only reads the first couple of hundred tokens.
 
+## Cut the silences
+
+```bash
+wordcaps trim talk.mp4                 # writes talk.trimmed.mp4
+wordcaps edit talk.trimmed.mp4
+```
+
+`trim` removes the pauses of half a second or more and leaves a little air
+around each phrase. Change that with `--min-silence`, `--pad-before` and
+`--pad-after`. If the video already has captions, add `--captions
+talk.captioned.json` to move them onto the new times: a word that has a caption
+is never cut, even when it is whispered.
+
+## Add a title
+
+```bash
+wordcaps burn talk.mp4 --title "STOP buying *bread* 🍞" --title-time 3
+```
+
+The title is on screen from the first frame. Words between asterisks get the
+highlight color. Emoji work in titles and captions, drawn with the color emoji
+font of your system.
+
 ## Styles
 
 ```bash
@@ -114,6 +152,8 @@ wordcaps styles
 | `reel` (default) | Reels, Shorts, TikTok | Bold caps, the spoken word turns yellow |
 | `box` | Vertical | The spoken word sits on a colored box, with a small pop |
 | `pop` | Vertical | Two words at a time, the spoken word grows and turns green |
+| `karaoke` | Vertical | Each word fills with color while it is said, and stays filled |
+| `neon` | Dark footage | No outline, the spoken word glows |
 | `ocean` | Vertical | Compact two-line captions with a blue highlight |
 | `landscape` | 16:9 video | Sentence case, lower third, longer lines, punctuation kept |
 | `minimal` | Anything | No outline, soft shadow, subtle highlight |
@@ -142,7 +182,8 @@ wordcaps styles --show reel    # every option, with its current value
 
 ![An emphasis word popping in a colored box](docs/emphasis.png)
 
-Colors, fonts and positions apply to any captions file. Capitals, punctuation
+The style you transcribe, restyle or edit with is saved in the captions file, and
+used when you leave `--style` out. Colors, fonts and positions apply to any captions file. Capitals, punctuation
 and words per caption are part of the file itself, so to move to a style that
 changes those, regroup it first. Nothing is transcribed again, and the typos you
 fixed stay fixed:
@@ -176,13 +217,15 @@ wordcaps export talk.captioned.json -o talk.ass --size 1080x1920
 ```
 
 The `.ass` export reproduces the word-by-word highlight (one event per word);
-the box and pop animations exist only in burned-in video.
+boxes and animations exist only in burned-in video.
 
 ## All commands
 
 | Command | What it does |
 |---|---|
 | `wordcaps burn VIDEO` | Transcribe (or read `--captions`) and burn captions in |
+| `wordcaps edit VIDEO` | Fix words, timing and look in the browser, then export |
+| `wordcaps trim VIDEO` | Cut the silences out |
 | `wordcaps transcribe VIDEO` | Only write the editable captions file |
 | `wordcaps restyle CAPTIONS --style NAME` | Regroup a captions file for another style |
 | `wordcaps preview VIDEO CAPTIONS --at T` | Render one frame, to check a style |
@@ -213,15 +256,17 @@ Models are stored in `~/.cache/wordcaps/models` (override with
 
 - HDR sources are captioned but not tone mapped: export SDR first if colors
   look washed out.
-- One speaker style per video: there is no per-speaker color yet.
+- Speakers are not recognized automatically: choose who is speaking in the
+  editor, caption by caption.
+- Without libraqm, which Pillow lacks on Windows, emoji made of several parts
+  (flags, skin tones, professions) are drawn as their first part.
 - The loudness-based checks assume speech is louder than the background. With
   loud music under the voice, try `--threshold auto` or a higher value.
 
 ## Roadmap
 
-- Per-speaker colors (diarization)
+- Automatic speaker recognition (diarization)
 - Automatic emphasis on keywords
-- Emoji and title overlays
 - A Python API reference
 
 Ideas and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).

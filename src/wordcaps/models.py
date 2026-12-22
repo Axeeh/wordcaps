@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,6 +19,8 @@ class Word:
     text: str
     start: float
     end: float
+    emphasis: bool = False  # this word only, unlike the style's list
+    speaker: int = 1
 
     @property
     def duration(self) -> float:
@@ -48,6 +51,22 @@ class Cue:
     def text(self) -> str:
         return " ".join(w.text for w in self.words)
 
+    @property
+    def speaker(self) -> int:
+        return self.words[0].speaker
+
+
+@dataclass
+class Title:
+    """A big line of text on screen for a while, such as the hook of a Short.
+
+    Words between asterisks are drawn in the highlight color: ``STOP *DOING* THIS``.
+    """
+
+    text: str
+    start: float = 0.0
+    end: float = 3.0
+
 
 @dataclass
 class Source:
@@ -63,6 +82,23 @@ class Source:
     options: dict = field(default_factory=dict)
 
 
+@dataclass
+class Document:
+    """Everything a captions file can hold.
+
+    ``words`` are loose words still to be grouped, for files without cues.
+    ``style`` has the shape of a TOML style file, usually ``{"extends": "reel"}``
+    plus the options that differ.
+    """
+
+    cues: list[Cue] = field(default_factory=list)
+    words: list[Word] = field(default_factory=list)
+    language: str | None = None
+    source: Source | None = None
+    title: Title | None = None
+    style: dict | None = None
+
+
 def cues_to_dict(cues: list[Cue], language: str | None = None) -> dict:
     out: dict = {"wordcaps": FORMAT_VERSION}
     if language:
@@ -72,8 +108,26 @@ def cues_to_dict(cues: list[Cue], language: str | None = None) -> dict:
         item: dict = {"words": [_word_to_list(w) for w in c.words]}
         if c.lines is not None:
             item["lines"] = c.lines
+        emphasis = [i for i, w in enumerate(c.words) if w.emphasis]
+        if emphasis:
+            item["emphasis"] = emphasis
+        if c.speaker != 1:
+            item["speaker"] = c.speaker
         items.append(item)
     out["cues"] = items
+    return out
+
+
+def document_to_dict(doc: Document) -> dict:
+    """The JSON of a captions file, as :func:`parse_document` reads it."""
+    out = cues_to_dict(doc.cues, doc.language)
+    if doc.title:
+        out["title"] = {"text": doc.title.text, "start": doc.title.start, "end": doc.title.end}
+    if doc.style:
+        out["style"] = doc.style
+    if doc.source:
+        out["source"] = {"options": doc.source.options,
+                         "words": [_word_to_list(w) for w in doc.source.words]}
     return out
 
 
@@ -86,6 +140,9 @@ def save_captions(
     cues: list[Cue],
     language: str | None = None,
     source: Source | None = None,
+    *,
+    title: Title | None = None,
+    style: dict | None = None,
 ) -> None:
     """Write captions as JSON, one word per ``[text, start, end]`` triple.
 
@@ -96,6 +153,11 @@ def save_captions(
     lines = ["{", f'  "wordcaps": {data["wordcaps"]},']
     if "language" in data:
         lines.append(f'  "language": {json.dumps(data["language"])},')
+    if title:
+        item = {"text": title.text, "start": round(title.start, 4), "end": round(title.end, 4)}
+        lines.append(f'  "title": {json.dumps(item, ensure_ascii=False)},')
+    if style:
+        lines.append(f'  "style": {json.dumps(style, ensure_ascii=False)},')
     lines.append('  "cues": [')
     for i, item in enumerate(data["cues"]):
         sep = "," if i < len(data["cues"]) - 1 else ""
@@ -124,6 +186,8 @@ def _parse_word(raw, where: str) -> Word:
         w = Word(str(text), float(start), float(end))
     except (TypeError, ValueError) as e:
         raise WordcapsError(f"{where}: bad word {raw!r}") from e
+    if not (math.isfinite(w.start) and math.isfinite(w.end)):
+        raise WordcapsError(f"{where}: bad word {raw!r}")
     if w.end < w.start:
         raise WordcapsError(f"{where}: word {w.text!r} ends before it starts")
     return w
@@ -131,7 +195,10 @@ def _parse_word(raw, where: str) -> Word:
 
 def _read_json(path: str | Path) -> dict:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise WordcapsError(f"{path}: not a captions file")
+        return data
     except FileNotFoundError as e:
         raise WordcapsError(f"captions file not found: {path}") from e
     except json.JSONDecodeError as e:
@@ -141,7 +208,11 @@ def _read_json(path: str | Path) -> dict:
 def load_source(path: str | Path) -> Source | None:
     """The original words of a captions file, or None for files without them
     (written by hand or by wordcaps 0.1)."""
-    raw = _read_json(path).get("source")
+    return parse_source(_read_json(path), path)
+
+
+def parse_source(data: dict, path: str | Path = "captions") -> Source | None:
+    raw = data.get("source")
     if raw is None:
         return None
     options = raw.get("options") if isinstance(raw, dict) else None
@@ -155,28 +226,82 @@ def load_source(path: str | Path) -> Source | None:
     return Source([_parse_word(w, f"{path}: source") for w in words], options)
 
 
+def _parse_cue(item, where: str) -> Cue | None:
+    if not isinstance(item, dict) or not isinstance(item.get("words", []), list):
+        raise WordcapsError(f"{where} must be an object with a list of words")
+    words = [_parse_word(w, where) for w in item.get("words", [])]
+    if not words:
+        return None
+    lines = item.get("lines")
+    if lines is not None and (
+        not isinstance(lines, list) or not lines or any(type(i) is not int for i in lines)
+        or lines[0] != 0 or sorted(set(lines)) != lines or lines[-1] >= len(words)
+    ):
+        raise WordcapsError(
+            f"{where} has invalid lines {lines!r} "
+            "(first-word indexes, starting at 0, increasing)"
+        )
+    emphasis = item.get("emphasis", [])
+    if not isinstance(emphasis, list) or any(
+        type(i) is not int or not 0 <= i < len(words) for i in emphasis
+    ):
+        raise WordcapsError(f"{where} has invalid emphasis {emphasis!r} (a list of word indexes, "
+                            "from 0)")
+    speaker = item.get("speaker", 1)
+    if type(speaker) is not int or speaker < 1:
+        raise WordcapsError(f"{where} has invalid speaker {speaker!r} (a number from 1)")
+    for i, w in enumerate(words):
+        w.emphasis, w.speaker = i in emphasis, speaker
+    return Cue(words, lines)
+
+
+def _parse_title(raw, where: str) -> Title | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("text"), str):
+        raise WordcapsError(
+            f'{where}: title must look like {{"text": "...", "start": 0, "end": 3}}')
+    try:
+        title = Title(raw["text"], float(raw.get("start", 0)), float(raw.get("end", 3)))
+    except (TypeError, ValueError) as e:
+        raise WordcapsError(f"{where}: title start and end must be numbers") from e
+    if not 0 <= title.start < title.end < math.inf:
+        raise WordcapsError(f"{where}: the title must end after it starts")
+    return title if title.text.strip() else None
+
+
+def parse_document(data: dict, path: str | Path = "captions") -> Document:
+    """Check the parsed JSON of a captions file. ``path`` is only for messages."""
+    for key in ("cues", "words"):
+        if not isinstance(data.get(key, []), list):
+            raise WordcapsError(f"{path}: {key} must be a list")
+    cues = [_parse_cue(item, f"{path}: cue {i}") for i, item in enumerate(data.get("cues", []))]
+    style = data.get("style")
+    if style is not None and not isinstance(style, dict):
+        raise WordcapsError(f"{path}: style must be an object, such as {{\"extends\": \"box\"}}")
+    return Document(
+        [c for c in cues if c],
+        [_parse_word(w, f"{path}: words") for w in data.get("words", [])],
+        data.get("language"),
+        None,
+        _parse_title(data.get("title"), str(path)),
+        style,
+    )
+
+
+def load_document(path: str | Path) -> Document:
+    """Read a captions file, without its ``source`` (see :func:`load_source`)."""
+    doc = parse_document(_read_json(path), path)
+    if not doc.cues and not doc.words:
+        raise WordcapsError(f"{path}: no cues or words found")
+    return doc
+
+
 def load_captions(path: str | Path) -> tuple[list[Cue], list[Word], str | None]:
     """Read a captions file.
 
     Returns ``(cues, loose_words, language)``. A file may hold ready-made
     ``cues`` or a flat ``words`` list that still has to be grouped.
     """
-    data = _read_json(path)
-    cues: list[Cue] = []
-    for i, item in enumerate(data.get("cues", [])):
-        words = [_parse_word(w, f"{path}: cue {i}") for w in item.get("words", [])]
-        if not words:
-            continue
-        lines = item.get("lines")
-        if lines is not None and (
-            not lines or lines[0] != 0 or sorted(set(lines)) != lines or lines[-1] >= len(words)
-        ):
-            raise WordcapsError(
-                f"{path}: cue {i} has invalid lines {lines!r} "
-                "(first-word indexes, starting at 0, increasing)"
-            )
-        cues.append(Cue(words, lines))
-    loose = [_parse_word(w, f"{path}: words") for w in data.get("words", [])]
-    if not cues and not loose:
-        raise WordcapsError(f"{path}: no cues or words found")
-    return cues, loose, data.get("language")
+    doc = load_document(path)
+    return doc.cues, doc.words, doc.language
